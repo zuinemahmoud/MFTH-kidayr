@@ -33,6 +33,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Accept Android licenses & install SDK 37
         shell: bash
@@ -57,7 +59,7 @@ jobs:
             if [ -z "$PLATFORM_PKG" ]; then
               PLATFORM_PKG="platforms;android-37"
             fi
-            "$SDKMANAGER" "platform-tools" "build-tools;37.0.0" "$PLATFORM_PKG" || true
+            "$SDKMANAGER" "platform-tools" "build-tools;37.0.0" "$PLATFORM_PKG"
           fi
 
       - name: Setup Gradle
