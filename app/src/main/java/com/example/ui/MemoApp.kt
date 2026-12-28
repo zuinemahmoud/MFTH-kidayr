@@ -1,0 +1,244 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.StickyNote2
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.screens.FichesScreen
+import com.example.ui.screens.ParlerScreen
+import com.example.ui.screens.ReglagesScreen
+
+private enum class MemoDestination(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    PARLER("parler", "Parler", Icons.Filled.Mic, Icons.Outlined.Mic),
+    FICHES("fiches", "Fiches", Icons.Filled.StickyNote2, Icons.Outlined.StickyNote2),
+    REGLAGES("reglages", "Réglages", Icons.Filled.Settings, Icons.Outlined.Settings),
+}
+
+@Composable
+fun MemoApp(viewModel: MemoViewModel) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: MemoDestination.PARLER.route
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val llmState by viewModel.llmState.collectAsStateWithLifecycle()
+    val installedModels by viewModel.installedModels.collectAsStateWithLifecycle()
+    val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
+    val modelImportProgress by viewModel.modelImportProgress.collectAsStateWithLifecycle()
+    val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
+    val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
+    val ephemeralReply by viewModel.ephemeralReply.collectAsStateWithLifecycle()
+    val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
+    val notes by viewModel.filteredNotes.collectAsStateWithLifecycle()
+    val trashedNotes by viewModel.trashedNotes.collectAsStateWithLifecycle()
+    val upcomingReminders by viewModel.upcomingReminders.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val activeNoteCount by viewModel.activeNoteCount.collectAsStateWithLifecycle()
+    val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(feedback) {
+        feedback?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearFeedback()
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                        MemoDestination.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(dest.route) {
+                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label,
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                modifier = Modifier.testTag("nav_${dest.route}"),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (useRail) {
+                    NavigationRail {
+                        MemoDestination.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(dest.route) {
+                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label,
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = MemoDestination.PARLER.route,
+                    ) {
+                        composable(MemoDestination.PARLER.route) {
+                            ParlerScreen(
+                                journalEntries = journalEntries,
+                                journalEnabled = settings.journalEnabled,
+                                ephemeralReply = ephemeralReply,
+                                pendingAction = pendingAction,
+                                voiceState = voiceState,
+                                llmState = llmState,
+                                streamingReply = streamingReply,
+                                isGenerating = isGenerating,
+                                onSendText = viewModel::submitUserMessage,
+                                onStartListening = viewModel.voiceManager::startListening,
+                                onStopListening = viewModel.voiceManager::stopListening,
+                                onInterruptSpeakingAndListen = viewModel::interruptAndListen,
+                                onStopGeneration = viewModel::stopGeneration,
+                                onReplayMessage = viewModel.voiceManager::speak,
+                                onConfirmPending = viewModel::confirmPendingAction,
+                                onCancelPending = viewModel::cancelPendingAction,
+                                onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
+                                onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
+                                onClearVoiceError = viewModel.voiceManager::clearStatusMessage,
+                            )
+                        }
+                        composable(MemoDestination.FICHES.route) {
+                            FichesScreen(
+                                notes = notes,
+                                trashedNotes = trashedNotes,
+                                upcomingReminders = upcomingReminders,
+                                categories = categories,
+                                searchQuery = searchQuery,
+                                selectedCategory = selectedCategory,
+                                onSearchQueryChange = viewModel::onSearchQueryChanged,
+                                onSelectCategory = viewModel::onCategorySelected,
+                                onSaveNote = viewModel::saveNote,
+                                onMoveToTrash = viewModel::moveNoteToTrash,
+                                onRestoreFromTrash = viewModel::restoreNote,
+                                onDeletePermanently = viewModel::deletePermanently,
+                                onEmptyTrash = viewModel::emptyTrash,
+                                onAddCategory = viewModel::addCategory,
+                            )
+                        }
+                        composable(MemoDestination.REGLAGES.route) {
+                            ReglagesScreen(
+                                settings = settings,
+                                voiceState = voiceState,
+                                activeNoteCount = activeNoteCount,
+                                journalCount = journalEntries.size,
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onJournalEnabledChange = viewModel::setJournalEnabled,
+                                onClearJournal = viewModel::clearJournal,
+                                onSaveBehaviorChange = viewModel::setSaveBehavior,
+                                onTtsEnabledChange = viewModel::setTtsEnabled,
+                                onTtsRateChange = viewModel::setTtsSpeechRate,
+                                onTestTts = {
+                                    viewModel.voiceManager.speak("Bonjour, je suis Mémo. Je fonctionne hors ligne sur ton téléphone.")
+                                },
+                                onCheckStt = viewModel.voiceManager::checkOnDeviceSpeechSupport,
+                                onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
+                                onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
+                                onOpenTtsSettings = viewModel.voiceManager::openTtsSettings,
+                                onEveningSummaryChange = viewModel::setEveningSummary,
+                                onPickBackupFolder = viewModel::onBackupFolderSelected,
+                                onAutoBackupChange = viewModel::setAutoBackupEnabled,
+                                onExportNow = viewModel::exportNow,
+                                onImportFile = viewModel::importBackupFile,
+                                ramAdvice = viewModel.ramAdvice,
+                                llmState = llmState,
+                                installedModels = installedModels,
+                                downloads = modelDownloads,
+                                importProgress = modelImportProgress,
+                                onSelectAndLoadModel = viewModel::loadInstalledModel,
+                                onUnloadModel = viewModel::unloadModel,
+                                onDeleteModel = viewModel::deleteInstalledModel,
+                                onImportModelUri = viewModel::importModelUri,
+                                onStartDownload = viewModel::startCatalogDownload,
+                                onDownloadCustomUrl = viewModel::downloadCustomModelUrl,
+                                onPauseDownload = viewModel::pauseModelDownload,
+                                onCancelDownload = viewModel::cancelModelDownload,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

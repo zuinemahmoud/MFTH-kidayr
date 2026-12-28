@@ -1,0 +1,424 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.CustomCategoryEntity
+import com.example.data.MemoNoteEntity
+import com.example.domain.FrenchDateParser
+import com.example.ui.components.NoteEditorSheet
+import com.example.ui.components.PostItNoteCard
+import com.example.ui.components.TrashSheet
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.PostItPalettes
+
+@Composable
+fun FichesScreen(
+    notes: List<MemoNoteEntity>,
+    trashedNotes: List<MemoNoteEntity>,
+    upcomingReminders: List<MemoNoteEntity>,
+    categories: List<CustomCategoryEntity>,
+    searchQuery: String,
+    selectedCategory: String?,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectCategory: (String?) -> Unit,
+    onSaveNote: (
+        id: Long,
+        title: String,
+        content: String,
+        category: String,
+        tags: String,
+        colorKey: String,
+        isPinned: Boolean,
+        isPrivate: Boolean,
+        reminderAt: Long?,
+    ) -> Unit,
+    onMoveToTrash: (MemoNoteEntity) -> Unit,
+    onRestoreFromTrash: (MemoNoteEntity) -> Unit,
+    onDeletePermanently: (MemoNoteEntity) -> Unit,
+    onEmptyTrash: () -> Unit,
+    onAddCategory: (String, String) -> Unit,
+) {
+    var editingNote by remember { mutableStateOf<MemoNoteEntity?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    var showNewCategoryDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 900.dp)
+                .align(Alignment.TopCenter),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Fiches",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text(
+                        text = "${notes.size} post-it${if (notes.size > 1) "s" else ""}" +
+                            if (selectedCategory != null) " dans $selectedCategory" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = { showTrash = true },
+                    modifier = Modifier.testTag("open_trash_button"),
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (trashedNotes.isNotEmpty()) {
+                                Badge { Text(trashedNotes.size.toString()) }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Ouvrir la corbeille",
+                        )
+                    }
+                }
+            }
+
+            // Full-text Search
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("Rechercher dans tes fiches…") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Effacer la recherche")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("notes_search_input"),
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Category Filter Chips + Add Custom Category
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { onSelectCategory(null) },
+                    label = { Text("Toutes") },
+                )
+                categories.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory.equals(cat.name, ignoreCase = true),
+                        onClick = {
+                            onSelectCategory(if (selectedCategory == cat.name) null else cat.name)
+                        },
+                        label = { Text(cat.name) },
+                    )
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = { showNewCategoryDialog = true },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Catégorie") },
+                    modifier = Modifier.testTag("add_category_chip"),
+                )
+            }
+
+            // Upcoming reminders quick strip
+            if (upcomingReminders.isNotEmpty() && searchQuery.isEmpty() && selectedCategory == null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    upcomingReminders.take(5).forEach { remNote ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.clickable {
+                                editingNote = remNote
+                                showEditor = true
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "${remNote.title} · ${FrenchDateParser.formatFrenchDateTime(remNote.reminderAt ?: remNote.updatedAt)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Post-it Staggered Grid or Empty State
+            if (notes.isEmpty()) {
+                val previewPainter = if (LocalInspectionMode.current) {
+                    painterResource(R.drawable.img_empty_memo_desk)
+                } else {
+                    null
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AsyncImage(
+                        model = R.drawable.img_empty_memo_desk,
+                        contentDescription = "Post-it et microphone sur bureau crème",
+                        placeholder = previewPainter,
+                        error = previewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(180.dp)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(28.dp)),
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = if (searchQuery.isNotBlank()) "Aucune fiche trouvée" else "Aucune fiche pour le moment",
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (searchQuery.isNotBlank()) {
+                            "Je n’ai rien noté là-dessus. Essaie un autre mot-clé."
+                        } else {
+                            "Dis « Note ça… » dans l’onglet Parler ou appuie sur + pour créer ton premier post-it."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(64.dp))
+                }
+            } else {
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Adaptive(minSize = 158.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 12.dp,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(notes, key = { it.id }) { note ->
+                        PostItNoteCard(
+                            note = note,
+                            onClick = {
+                                editingNote = note
+                                showEditor = true
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // FAB to add new post-it
+        ExtendedFloatingActionButton(
+            onClick = {
+                editingNote = null
+                showEditor = true
+            },
+            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+            text = { Text("Nouvelle fiche") },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag("add_note_fab"),
+        )
+    }
+
+    if (showEditor) {
+        NoteEditorSheet(
+            note = editingNote,
+            categories = categories,
+            onDismiss = { showEditor = false },
+            onSave = onSaveNote,
+            onRequestDelete = onMoveToTrash,
+        )
+    }
+
+    if (showTrash) {
+        TrashSheet(
+            trashedNotes = trashedNotes,
+            onDismiss = { showTrash = false },
+            onRestore = onRestoreFromTrash,
+            onDeletePermanently = onDeletePermanently,
+            onEmptyTrash = onEmptyTrash,
+        )
+    }
+
+    if (showNewCategoryDialog) {
+        AddCategoryDialog(
+            onDismiss = { showNewCategoryDialog = false },
+            onAdd = { name, color ->
+                onAddCategory(name, color)
+                showNewCategoryDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddCategoryDialog(
+    onDismiss: () -> Unit,
+    onAdd: (String, String) -> Unit,
+) {
+    val isDark = LocalIsDarkTheme.current
+    var name by remember { mutableStateOf("") }
+    var colorKey by remember { mutableStateOf("teal") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nouvelle catégorie") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nom") },
+                    placeholder = { Text("Ex. Santé, Voyage…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    PostItPalettes.take(6).forEach { pal ->
+                        val bg = if (isDark) pal.darkBg else pal.lightBg
+                        val selected = colorKey == pal.key
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape,
+                                )
+                                .clickable { colorKey = pal.key },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(name, colorKey) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text("Ajouter")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annuler") }
+        },
+    )
+}

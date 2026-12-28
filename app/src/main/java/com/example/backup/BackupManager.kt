@@ -1,0 +1,301 @@
+package com.example.backup
+
+import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import com.example.data.CustomCategoryEntity
+import com.example.data.JournalEntryEntity
+import com.example.data.MemoNoteEntity
+import com.example.data.MemoRepository
+import com.example.domain.FrenchDateParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class ExportResult(
+    val success: Boolean,
+    val message: String,
+    val noteCount: Int = 0,
+    val journalCount: Int = 0,
+)
+
+data class ImportResult(
+    val success: Boolean,
+    val message: String,
+    val notesImported: Int = 0,
+    val journalImported: Int = 0,
+)
+
+class BackupManager(
+    private val context: Context,
+    private val repository: MemoRepository,
+) {
+    suspend fun exportToFolder(folderUri: Uri, includeDatedSnapshot: Boolean = false): ExportResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val tree = DocumentFile.fromTreeUri(context, folderUri)
+                    ?: return@withContext ExportResult(false, "Dossier de sauvegarde inaccessible. Choisis-le à nouveau.")
+
+                if (!tree.canWrite()) {
+                    return@withContext ExportResult(false, "Impossible d’écrire dans ce dossier. Vérifie l’autorisation.")
+                }
+
+                val notes = repository.getAllNotesSync()
+                val journal = repository.getAllJournalSync()
+                val categories = repository.getAllCategoriesSync()
+                val now = System.currentTimeMillis()
+
+                val jsonPayload = buildJson(notes, journal, categories, now)
+                val markdownPayload = buildMarkdown(notes, journal, now)
+
+                writeTextFile(tree, "memo-sauvegarde.json", "application/json", jsonPayload)
+                writeTextFile(tree, "memo-fiches.md", "text/markdown", markdownPayload)
+
+                if (includeDatedSnapshot) {
+                    val dayStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+                    writeTextFile(tree, "memo-sauvegarde-$dayStamp.json", "application/json", jsonPayload)
+                }
+
+                ExportResult(
+                    success = true,
+                    message = "Export réussi : ${notes.size} fiche(s) et ${journal.size} échange(s) (JSON + Markdown).",
+                    noteCount = notes.size,
+                    journalCount = journal.size,
+                )
+            } catch (e: Exception) {
+                ExportResult(false, "Erreur lors de l’export : ${e.localizedMessage ?: "inconnue"}")
+            }
+        }
+
+    suspend fun importFromFile(fileUri: Uri): ImportResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val raw = context.contentResolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
+                    ?: return@withContext ImportResult(false, "Impossible de lire le fichier sélectionné.")
+
+                val root = JSONObject(raw)
+                val categoriesArr = root.optJSONArray("categories") ?: JSONArray()
+                for (i in 0 until categoriesArr.length()) {
+                    val obj = categoriesArr.getJSONObject(i)
+                    val name = obj.optString("name").trim()
+                    val colorKey = obj.optString("colorKey", "sand")
+                    val isDefault = obj.optBoolean("isDefault", false)
+                    if (name.isNotEmpty() && !isDefault) {
+                        repository.addCategory(name, colorKey)
+                    }
+                }
+
+                val existingNotes = repository.getAllNotesSync()
+                    .map { "${it.title}|${it.createdAt}" }
+                    .toMutableSet()
+
+                val notesArr = root.optJSONArray("notes") ?: JSONArray()
+                var importedNotes = 0
+                for (i in 0 until notesArr.length()) {
+                    val obj = notesArr.getJSONObject(i)
+                    val title = obj.optString("title", "Sans titre")
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val key = "$title|$createdAt"
+                    if (key in existingNotes) continue
+
+                    val reminderAt = if (obj.isNull("reminderAt")) null else obj.optLong("reminderAt")
+                    val deletedAt = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt")
+
+                    repository.saveNote(
+                        MemoNoteEntity(
+                            title = title,
+                            content = obj.optString("content", ""),
+                            category = obj.optString("category", "Divers"),
+                            tags = obj.optString("tags", ""),
+                            createdAt = createdAt,
+                            updatedAt = obj.optLong("updatedAt", createdAt),
+                            reminderAt = reminderAt,
+                            isPinned = obj.optBoolean("isPinned", false),
+                            isPrivate = obj.optBoolean("isPrivate", false),
+                            isDeleted = obj.optBoolean("isDeleted", false),
+                            deletedAt = deletedAt,
+                            colorKey = obj.optString("colorKey", "yellow"),
+                        )
+                    )
+                    existingNotes.add(key)
+                    importedNotes++
+                }
+
+                val existingJournal = repository.getAllJournalSync()
+                    .map { "${it.speaker}|${it.timestamp}|${it.text}" }
+                    .toMutableSet()
+
+                val journalArr = root.optJSONArray("journal") ?: JSONArray()
+                var importedJournal = 0
+                for (i in 0 until journalArr.length()) {
+                    val obj = journalArr.getJSONObject(i)
+                    val speaker = obj.optString("speaker", "USER")
+                    val text = obj.optString("text", "")
+                    val ts = obj.optLong("timestamp", System.currentTimeMillis())
+                    val key = "$speaker|$ts|$text"
+                    if (key in existingJournal || text.isBlank()) continue
+
+                    repository.addJournalEntry(
+                        speaker = speaker,
+                        text = text,
+                        source = obj.optString("source", "Local"),
+                        linkedNoteId = null,
+                        isPrivate = obj.optBoolean("isPrivate", false),
+                        timestamp = ts,
+                    )
+                    existingJournal.add(key)
+                    importedJournal++
+                }
+
+                ImportResult(
+                    success = true,
+                    message = "Import terminé : $importedNotes nouvelle(s) fiche(s) et $importedJournal échange(s) restaurés.",
+                    notesImported = importedNotes,
+                    journalImported = importedJournal,
+                )
+            } catch (e: Exception) {
+                ImportResult(false, "Fichier JSON invalide ou illisible : ${e.localizedMessage ?: "erreur"}")
+            }
+        }
+
+    private fun writeTextFile(tree: DocumentFile, fileName: String, mimeType: String, content: String) {
+        val existing = tree.findFile(fileName)
+        val target = existing ?: tree.createFile(mimeType, fileName)
+            ?: error("Impossible de créer $fileName")
+
+        context.contentResolver.openOutputStream(target.uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
+            it.write(content)
+        } ?: error("Impossible d’écrire dans $fileName")
+    }
+
+    private fun buildJson(
+        notes: List<MemoNoteEntity>,
+        journal: List<JournalEntryEntity>,
+        categories: List<CustomCategoryEntity>,
+        exportedAt: Long,
+    ): String {
+        val root = JSONObject()
+        root.put("app", "Mémo")
+        root.put("formatVersion", 1)
+        root.put("exportedAt", exportedAt)
+        root.put("exportedAtReadable", FrenchDateParser.formatShortDate(exportedAt))
+
+        val catArr = JSONArray()
+        for (c in categories) {
+            catArr.put(
+                JSONObject()
+                    .put("name", c.name)
+                    .put("colorKey", c.colorKey)
+                    .put("isDefault", c.isDefault)
+            )
+        }
+        root.put("categories", catArr)
+
+        val notesArr = JSONArray()
+        for (n in notes) {
+            notesArr.put(
+                JSONObject()
+                    .put("id", n.id)
+                    .put("title", n.title)
+                    .put("content", n.content)
+                    .put("category", n.category)
+                    .put("tags", n.tags)
+                    .put("createdAt", n.createdAt)
+                    .put("updatedAt", n.updatedAt)
+                    .put("reminderAt", n.reminderAt ?: JSONObject.NULL)
+                    .put("isPinned", n.isPinned)
+                    .put("isPrivate", n.isPrivate)
+                    .put("isDeleted", n.isDeleted)
+                    .put("deletedAt", n.deletedAt ?: JSONObject.NULL)
+                    .put("colorKey", n.colorKey)
+            )
+        }
+        root.put("notes", notesArr)
+
+        val journalArr = JSONArray()
+        for (j in journal) {
+            journalArr.put(
+                JSONObject()
+                    .put("id", j.id)
+                    .put("speaker", j.speaker)
+                    .put("text", j.text)
+                    .put("timestamp", j.timestamp)
+                    .put("source", j.source)
+                    .put("isPrivate", j.isPrivate)
+            )
+        }
+        root.put("journal", journalArr)
+
+        return root.toString(2)
+    }
+
+    private fun buildMarkdown(
+        notes: List<MemoNoteEntity>,
+        journal: List<JournalEntryEntity>,
+        exportedAt: Long,
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("# Mémo — Sauvegarde")
+        sb.appendLine()
+        sb.appendLine("_Exporté le ${FrenchDateParser.formatShortDate(exportedAt)}_")
+        sb.appendLine()
+
+        val active = notes.filter { !it.isDeleted }.sortedWith(
+            compareBy<MemoNoteEntity> { it.category }.thenByDescending { it.isPinned }.thenByDescending { it.updatedAt }
+        )
+
+        if (active.isEmpty()) {
+            sb.appendLine("_Aucune fiche active._")
+            sb.appendLine()
+        } else {
+            val grouped = active.groupBy { it.category }
+            for ((category, groupNotes) in grouped) {
+                sb.appendLine("## $category")
+                sb.appendLine()
+                for (note in groupNotes) {
+                    val badges = buildList {
+                        if (note.isPinned) add("Épinglée")
+                        if (note.isPrivate) add("Privée")
+                    }.joinToString(" · ")
+                    val suffix = if (badges.isNotEmpty()) " ($badges)" else ""
+                    sb.appendLine("### ${note.title}$suffix")
+                    sb.appendLine("- **Créée le :** ${FrenchDateParser.formatShortDate(note.createdAt)}")
+                    if (note.tags.isNotBlank()) {
+                        sb.appendLine("- **Tags :** ${note.tags}")
+                    }
+                    note.reminderAt?.let { rem ->
+                        sb.appendLine("- **Rappel :** ${FrenchDateParser.formatShortDate(rem)}")
+                    }
+                    sb.appendLine()
+                    sb.appendLine(note.content)
+                    sb.appendLine()
+                    sb.appendLine("---")
+                    sb.appendLine()
+                }
+            }
+        }
+
+        val trashed = notes.filter { it.isDeleted }
+        if (trashed.isNotEmpty()) {
+            sb.appendLine("## Corbeille (${trashed.size})")
+            sb.appendLine()
+            for (note in trashed) {
+                sb.appendLine("- **${note.title}** (${note.category}) — ${note.content.replace("\n", " ").take(120)}")
+            }
+            sb.appendLine()
+        }
+
+        sb.appendLine("## Journal (${journal.size} échanges)")
+        sb.appendLine()
+        for (entry in journal.takeLast(200)) {
+            val who = if (entry.speaker == "USER") "Moi" else "Mémo (${entry.source})"
+            sb.appendLine("- **${FrenchDateParser.formatShortDate(entry.timestamp)} — $who :** ${entry.text}")
+        }
+
+        return sb.toString()
+    }
+}

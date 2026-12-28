@@ -1,0 +1,6 @@
+{
+  "name": "Mémo",
+  "description": "Compagnon vocal hors ligne et post-it intelligent : notes, rappels, journal et sauvegardes locales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

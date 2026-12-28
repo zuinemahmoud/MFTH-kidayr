@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mémo</string>
+    <string name="nav_speak">Parler</string>
+    <string name="nav_notes">Fiches</string>
+    <string name="nav_settings">Réglages</string>
+    <string name="local_badge">Local</string>
+    <string name="speak_hint">Écrire un mémo ou une commande…</string>
+    <string name="voice_tap_to_speak">Appuie pour parler</string>
+    <string name="voice_listening">Je t’écoute…</string>
+    <string name="voice_speaking">Je parle… appuie pour m’interrompre</string>
+    <string name="voice_no_offline_pack">Reconnaissance vocale hors ligne française indisponible sur cet appareil.</string>
+    <string name="notes_search_placeholder">Rechercher dans tes fiches…</string>
+    <string name="notes_empty_title">Aucune fiche pour le moment</string>
+    <string name="notes_empty_subtitle">Dis « Note ça… » ou appuie sur le bouton + pour créer ton premier post-it.</string>
+    <string name="trash_title">Corbeille</string>
+    <string name="reminder_channel_name">Rappels Mémo</string>
+    <string name="reminder_channel_desc">Notifications de tes rappels vocaux et écrits</string>
+</resources>
