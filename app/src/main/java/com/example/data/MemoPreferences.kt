@@ -38,6 +38,12 @@ data class MemoSettings(
     val backupFolderUri: String? = null,
     val lastBackupAt: Long? = null,
     val activeModelFileName: String? = null,
+    val onlineModeEnabled: Boolean = false,
+    val onlineTtsEnabled: Boolean = false,
+    val onlineSttEnabled: Boolean = false,
+    val preferVosk: Boolean = false,
+    val handsFreeEnabled: Boolean = false,
+    val semanticSearchEnabled: Boolean = false,
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -56,6 +62,12 @@ class MemoPreferences(private val context: Context) {
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
         val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
         val ACTIVE_MODEL_FILE = stringPreferencesKey("active_model_file")
+        val ONLINE_MODE_ENABLED = booleanPreferencesKey("online_mode_enabled")
+        val ONLINE_TTS_ENABLED = booleanPreferencesKey("online_tts_enabled")
+        val ONLINE_STT_ENABLED = booleanPreferencesKey("online_stt_enabled")
+        val PREFER_VOSK = booleanPreferencesKey("prefer_vosk")
+        val HANDS_FREE_ENABLED = booleanPreferencesKey("hands_free_enabled")
+        val SEMANTIC_SEARCH_ENABLED = booleanPreferencesKey("semantic_search_enabled")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
@@ -74,6 +86,12 @@ class MemoPreferences(private val context: Context) {
             backupFolderUri = prefs[Keys.BACKUP_FOLDER_URI],
             lastBackupAt = prefs[Keys.LAST_BACKUP_AT],
             activeModelFileName = prefs[Keys.ACTIVE_MODEL_FILE],
+            onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
+            onlineTtsEnabled = prefs[Keys.ONLINE_TTS_ENABLED] ?: false,
+            onlineSttEnabled = prefs[Keys.ONLINE_STT_ENABLED] ?: false,
+            preferVosk = prefs[Keys.PREFER_VOSK] ?: false,
+            handsFreeEnabled = prefs[Keys.HANDS_FREE_ENABLED] ?: false,
+            semanticSearchEnabled = prefs[Keys.SEMANTIC_SEARCH_ENABLED] ?: false,
         )
     }
 
@@ -123,5 +141,29 @@ class MemoPreferences(private val context: Context) {
         context.memoDataStore.edit {
             if (fileName == null) it.remove(Keys.ACTIVE_MODEL_FILE) else it[Keys.ACTIVE_MODEL_FILE] = fileName
         }
+    }
+
+    suspend fun setOnlineModeEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.ONLINE_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setOnlineTtsEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.ONLINE_TTS_ENABLED] = enabled }
+    }
+
+    suspend fun setOnlineSttEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.ONLINE_STT_ENABLED] = enabled }
+    }
+
+    suspend fun setPreferVosk(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.PREFER_VOSK] = enabled }
+    }
+
+    suspend fun setHandsFreeEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.HANDS_FREE_ENABLED] = enabled }
+    }
+
+    suspend fun setSemanticSearchEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.SEMANTIC_SEARCH_ENABLED] = enabled }
     }
 }

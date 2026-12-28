@@ -42,12 +42,14 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +78,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.JournalEntryEntity
 import com.example.domain.FrenchDateParser
 import com.example.domain.PendingAction
+import com.example.domain.SaveProposal
 import com.example.llm.LlmEngineState
 import com.example.ui.components.LocalStatusBadge
 import com.example.voice.OfflinePackStatus
@@ -88,10 +91,13 @@ fun ParlerScreen(
     journalEnabled: Boolean,
     ephemeralReply: String?,
     pendingAction: PendingAction?,
+    saveProposal: SaveProposal?,
     voiceState: VoiceUiState,
     llmState: LlmEngineState,
     streamingReply: String?,
     isGenerating: Boolean,
+    handsFreeEnabled: Boolean,
+    onToggleHandsFree: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
     onStartListening: () -> Unit,
     onStopListening: () -> Unit,
@@ -100,6 +106,8 @@ fun ParlerScreen(
     onReplayMessage: (String) -> Unit,
     onConfirmPending: () -> Unit,
     onCancelPending: () -> Unit,
+    onConfirmProposal: () -> Unit,
+    onRejectProposal: () -> Unit,
     onDownloadFrenchPack: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onClearVoiceError: () -> Unit,
@@ -387,6 +395,64 @@ fun ParlerScreen(
             }
         }
 
+        // Smart save proposal card ("Tu veux que je le garde ?")
+        AnimatedVisibility(visible = saveProposal != null) {
+            saveProposal?.let { prop ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Tu veux que je le garde ? (${prop.reasonFr})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "« ${prop.title} » · ${prop.category}" +
+                                (prop.formattedReminderFr?.let { " · Rappel : $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = "Tu peux dire « oui », « non », ou corriger (ex. « mets-le dans Achats »).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onConfirmProposal,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("proposal_confirm_button"),
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Garder")
+                            }
+                            OutlinedButton(
+                                onClick = onRejectProposal,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("proposal_reject_button"),
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Non")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Live voice feedback status + big tactile voice button + always-on text input
         Surface(
             tonalElevation = 2.dp,
@@ -451,6 +517,7 @@ fun ParlerScreen(
                         isGenerating -> "Réponse en cours… appuie pour arrêter"
                         voiceState.isSpeaking -> "Je parle… appuie pour m’interrompre"
                         voiceState.isListening -> "Je t’écoute… appuie pour arrêter"
+                        handsFreeEnabled -> "Mains libres actif (micro coupé quand je parle)"
                         else -> "Appuie pour parler"
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -459,6 +526,36 @@ fun ParlerScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                FilterChip(
+                    selected = handsFreeEnabled,
+                    onClick = {
+                        val next = !handsFreeEnabled
+                        if (next) {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic) {
+                                onToggleHandsFree(true)
+                            } else {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        } else {
+                            onToggleHandsFree(false)
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Hearing,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    label = { Text(if (handsFreeEnabled) "Mains libres activé" else "Mains libres") },
+                    modifier = Modifier.testTag("hands_free_chip"),
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))

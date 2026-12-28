@@ -109,6 +109,10 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
   implementation(libs.litertlm.android)
+  implementation(libs.vosk.android)
+  implementation("net.java.dev.jna:jna:5.16.0@aar")
+  implementation(libs.vosk.android)
+  implementation("net.java.dev.jna:jna:5.16.0@aar")
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

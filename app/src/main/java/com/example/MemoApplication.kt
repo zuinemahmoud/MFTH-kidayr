@@ -9,6 +9,8 @@ import com.example.data.MemoRepository
 import com.example.domain.CommandEngine
 import com.example.llm.LocalLlmEngine
 import com.example.llm.ModelManager
+import com.example.online.OnlineAudioHelper
+import com.example.online.OnlineProviderStore
 import com.example.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +29,8 @@ class AppContainer(application: Application) {
     val backupManager: BackupManager = BackupManager(application, repository)
     val modelManager: ModelManager = ModelManager(application)
     val localLlmEngine: LocalLlmEngine = LocalLlmEngine()
+    val onlineProviderStore: OnlineProviderStore = OnlineProviderStore(application)
+    val onlineAudioHelper: OnlineAudioHelper = OnlineAudioHelper(application)
 }
 
 class MemoApplication : Application() {

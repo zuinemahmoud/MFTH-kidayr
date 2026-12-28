@@ -56,6 +56,10 @@ class VoiceManager(
     private var textToSpeech: TextToSpeech? = null
     private var ttsEnabled: Boolean = true
     private var speechRate: Float = 1.0f
+    @Volatile private var activeUtterances: Int = 0
+    var onSpeakingFinished: (() -> Unit)? = null
+    @Volatile private var activeUtterances: Int = 0
+    var onSpeakingFinished: (() -> Unit)? = null
 
     private val _uiState = MutableStateFlow(VoiceUiState())
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
@@ -280,20 +284,31 @@ class VoiceManager(
 
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        activeUtterances++
                         _uiState.update { it.copy(isSpeaking = true) }
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        _uiState.update { it.copy(isSpeaking = false) }
+                        activeUtterances = (activeUtterances - 1).coerceAtLeast(0)
+                        if (activeUtterances == 0) {
+                            _uiState.update { it.copy(isSpeaking = false) }
+                            onSpeakingFinished?.invoke()
+                        }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        _uiState.update { it.copy(isSpeaking = false) }
+                        activeUtterances = (activeUtterances - 1).coerceAtLeast(0)
+                        if (activeUtterances == 0) {
+                            _uiState.update { it.copy(isSpeaking = false) }
+                        }
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        _uiState.update { it.copy(isSpeaking = false) }
+                        activeUtterances = (activeUtterances - 1).coerceAtLeast(0)
+                        if (activeUtterances == 0) {
+                            _uiState.update { it.copy(isSpeaking = false) }
+                        }
                     }
                 })
             } else {
@@ -442,6 +457,7 @@ class VoiceManager(
     }
 
     fun stopSpeaking() {
+        activeUtterances = 0
         runCatching { textToSpeech?.stop() }
         _uiState.update { it.copy(isSpeaking = false) }
     }

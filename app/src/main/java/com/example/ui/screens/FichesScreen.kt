@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -64,6 +65,8 @@ import com.example.R
 import com.example.data.CustomCategoryEntity
 import com.example.data.MemoNoteEntity
 import com.example.domain.FrenchDateParser
+import com.example.domain.MemoryAuditReport
+import com.example.ui.components.MemoryAuditSheet
 import com.example.ui.components.NoteEditorSheet
 import com.example.ui.components.PostItNoteCard
 import com.example.ui.components.TrashSheet
@@ -77,8 +80,10 @@ fun FichesScreen(
     upcomingReminders: List<MemoNoteEntity>,
     categories: List<CustomCategoryEntity>,
     searchQuery: String,
+    semanticSearchEnabled: Boolean,
     selectedCategory: String?,
     onSearchQueryChange: (String) -> Unit,
+    onSemanticSearchChange: (Boolean) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onSaveNote: (
         id: Long,
@@ -96,10 +101,16 @@ fun FichesScreen(
     onDeletePermanently: (MemoNoteEntity) -> Unit,
     onEmptyTrash: () -> Unit,
     onAddCategory: (String, String) -> Unit,
+    auditReport: MemoryAuditReport?,
+    hasLocalModel: Boolean,
+    onRequestAudit: () -> Unit,
+    onApplySuggestedCategory: (MemoNoteEntity, String) -> Unit,
+    onAskAiSummary: () -> Unit,
 ) {
     var editingNote by remember { mutableStateOf<MemoNoteEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
+    var showAudit by remember { mutableStateOf(false) }
     var showNewCategoryDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -129,21 +140,36 @@ fun FichesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(
-                    onClick = { showTrash = true },
-                    modifier = Modifier.testTag("open_trash_button"),
-                ) {
-                    BadgedBox(
-                        badge = {
-                            if (trashedNotes.isNotEmpty()) {
-                                Badge { Text(trashedNotes.size.toString()) }
-                            }
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            onRequestAudit()
+                            showAudit = true
+                        },
+                        modifier = Modifier.testTag("open_memory_audit_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "Ouvrir la corbeille",
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Analyse mémoire",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
+                    }
+                    IconButton(
+                        onClick = { showTrash = true },
+                        modifier = Modifier.testTag("open_trash_button"),
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (trashedNotes.isNotEmpty()) {
+                                    Badge { Text(trashedNotes.size.toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Ouvrir la corbeille",
+                            )
+                        }
                     }
                 }
             }
@@ -152,7 +178,9 @@ fun FichesScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text("Rechercher dans tes fiches…") },
+                placeholder = {
+                    Text(if (semanticSearchEnabled) "Rechercher par le sens…" else "Rechercher dans tes fiches…")
+                },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -169,7 +197,31 @@ fun FichesScreen(
                     .testTag("notes_search_input"),
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Search Mode Selector: Full-text vs Semantic (offline concept + trigram)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = !semanticSearchEnabled,
+                    onClick = { onSemanticSearchChange(false) },
+                    label = { Text("Plein texte") },
+                    modifier = Modifier.testTag("search_mode_fts"),
+                )
+                FilterChip(
+                    selected = semanticSearchEnabled,
+                    onClick = { onSemanticSearchChange(true) },
+                    label = { Text("Par le sens") },
+                    modifier = Modifier.testTag("search_mode_semantic"),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Category Filter Chips + Add Custom Category
             Row(
@@ -284,7 +336,11 @@ fun FichesScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (searchQuery.isNotBlank()) {
-                            "Je n’ai rien noté là-dessus. Essaie un autre mot-clé."
+                            if (semanticSearchEnabled) {
+                                "Aucune fiche proche trouvée par le sens. Essaie un autre terme."
+                            } else {
+                                "Je n’ai rien noté là-dessus. Essaie un autre mot-clé ou la recherche par le sens."
+                            }
                         } else {
                             "Dis « Note ça… » dans l’onglet Parler ou appuie sur + pour créer ton premier post-it."
                         },
@@ -349,6 +405,20 @@ fun FichesScreen(
             onRestore = onRestoreFromTrash,
             onDeletePermanently = onDeletePermanently,
             onEmptyTrash = onEmptyTrash,
+        )
+    }
+
+    if (showAudit && auditReport != null) {
+        MemoryAuditSheet(
+            report = auditReport,
+            hasLocalModel = hasLocalModel,
+            onDismiss = { showAudit = false },
+            onApplyCategory = onApplySuggestedCategory,
+            onTrashDuplicate = { dup ->
+                onMoveToTrash(dup)
+                onRequestAudit()
+            },
+            onAskAiSummary = onAskAiSummary,
         )
     }
 

@@ -1,0 +1,405 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.online.OnlineProviderConfig
+import com.example.online.ProviderType
+import java.util.UUID
+
+@Composable
+fun OnlineSettingsSection(
+    onlineModeEnabled: Boolean,
+    onlineTtsEnabled: Boolean,
+    onlineSttEnabled: Boolean,
+    providers: List<OnlineProviderConfig>,
+    onOnlineModeChange: (Boolean) -> Unit,
+    onOnlineTtsChange: (Boolean) -> Unit,
+    onOnlineSttChange: (Boolean) -> Unit,
+    onUpsertProvider: (OnlineProviderConfig) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onToggleProviderEnabled: (String, Boolean) -> Unit,
+    onMoveProviderUp: (String) -> Unit,
+    onMoveProviderDown: (String) -> Unit,
+) {
+    var editingProvider by remember { mutableStateOf<OnlineProviderConfig?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Cloud,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(text = "Mode en ligne (optionnel)", style = MaterialTheme.typography.titleLarge)
+            }
+
+            // Privacy guarantee banner
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Désactivé par défaut. Clés chiffrées avec Android Keystore. Les fiches privées et leurs échanges ne sont jamais envoyés.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Activer les API en ligne", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Fallback automatique vers l’API suivante puis le modèle local",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = onlineModeEnabled,
+                    onCheckedChange = onOnlineModeChange,
+                    modifier = Modifier.testTag("online_mode_switch"),
+                )
+            }
+
+            if (onlineModeEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TTS en ligne (optionnel)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Retour automatique au TTS local si indisponible",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = onlineTtsEnabled, onCheckedChange = onOnlineTtsChange)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("STT en ligne (optionnel)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Retour automatique à la dictée locale si indisponible",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = onlineSttEnabled, onCheckedChange = onOnlineSttChange)
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Fournisseurs (ordre de priorité)", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    modifier = Modifier.testTag("add_provider_button"),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Ajouter")
+                }
+            }
+
+            if (providers.isEmpty()) {
+                Text(
+                    text = "Aucun fournisseur configuré. Ajoute une API compatible OpenAI ou Gemini.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                providers.forEachIndexed { index, provider ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${index + 1}. ${provider.name}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "${provider.type.labelFr} · ${provider.modelName} · ${provider.maskedKey()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = provider.enabled,
+                                    onCheckedChange = { onToggleProviderEnabled(provider.id, it) },
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { onMoveProviderUp(provider.id) },
+                                    enabled = index > 0,
+                                ) {
+                                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Monter la priorité")
+                                }
+                                IconButton(
+                                    onClick = { onMoveProviderDown(provider.id) },
+                                    enabled = index < providers.lastIndex,
+                                ) {
+                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Descendre la priorité")
+                                }
+                                IconButton(onClick = { editingProvider = provider }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Modifier ${provider.name}")
+                                }
+                                IconButton(onClick = { onDeleteProvider(provider.id) }) {
+                                    Icon(
+                                        Icons.Filled.DeleteOutline,
+                                        contentDescription = "Supprimer ${provider.name}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog || editingProvider != null) {
+        ProviderEditorDialog(
+            existing = editingProvider,
+            onDismiss = {
+                showAddDialog = false
+                editingProvider = null
+            },
+            onSave = { config ->
+                onUpsertProvider(config)
+                showAddDialog = false
+                editingProvider = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProviderEditorDialog(
+    existing: OnlineProviderConfig?,
+    onDismiss: () -> Unit,
+    onSave: (OnlineProviderConfig) -> Unit,
+) {
+    var type by remember { mutableStateOf(existing?.type ?: ProviderType.OPENAI_COMPATIBLE) }
+    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var baseUrl by remember {
+        mutableStateOf(
+            existing?.baseUrl ?: if (type == ProviderType.GEMINI) {
+                "https://generativelanguage.googleapis.com/v1beta"
+            } else {
+                ""
+            }
+        )
+    }
+    var modelName by remember { mutableStateOf(existing?.modelName.orEmpty()) }
+    var apiKey by remember { mutableStateOf(existing?.apiKey.orEmpty()) }
+    var ttsModel by remember { mutableStateOf(existing?.ttsModelName.orEmpty()) }
+    var sttModel by remember { mutableStateOf(existing?.sttModelName.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Ajouter un fournisseur" else "Modifier le fournisseur") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProviderType.entries.forEach { t ->
+                        FilterChip(
+                            selected = type == t,
+                            onClick = {
+                                type = t
+                                if (t == ProviderType.GEMINI && baseUrl.isBlank()) {
+                                    baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+                                }
+                            },
+                            label = { Text(t.labelFr) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nom affiché") },
+                    placeholder = { Text(if (type == ProviderType.GEMINI) "Mon Gemini" else "OpenRouter / Mistral…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("URL de base HTTPS") },
+                    placeholder = {
+                        Text(
+                            if (type == ProviderType.GEMINI) "https://generativelanguage.googleapis.com/v1beta"
+                            else "https://api.exemple.com/v1"
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = modelName,
+                    onValueChange = { modelName = it },
+                    label = { Text("Nom du modèle (obligatoire)") },
+                    placeholder = { Text("Saisis le nom exact du modèle") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("Clé API (chiffrée via Keystore)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ttsModel,
+                    onValueChange = { ttsModel = it },
+                    label = { Text("Modèle TTS en ligne (optionnel)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sttModel,
+                    onValueChange = { sttModel = it },
+                    label = { Text("Modèle STT en ligne (optionnel)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        OnlineProviderConfig(
+                            id = existing?.id ?: UUID.randomUUID().toString(),
+                            name = name.trim().ifEmpty { type.labelFr },
+                            type = type,
+                            baseUrl = baseUrl.trim(),
+                            modelName = modelName.trim(),
+                            apiKey = apiKey.trim(),
+                            enabled = existing?.enabled ?: true,
+                            ttsModelName = ttsModel.trim(),
+                            sttModelName = sttModel.trim(),
+                        )
+                    )
+                },
+                enabled = name.isNotBlank() && modelName.isNotBlank() && apiKey.isNotBlank() && baseUrl.startsWith("https://"),
+            ) {
+                Text("Enregistrer")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annuler") }
+        },
+    )
+}

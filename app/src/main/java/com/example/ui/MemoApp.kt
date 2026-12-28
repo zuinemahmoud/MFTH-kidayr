@@ -25,6 +25,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -60,6 +64,7 @@ fun MemoApp(viewModel: MemoViewModel) {
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val voskState by viewModel.voskState.collectAsStateWithLifecycle()
     val llmState by viewModel.llmState.collectAsStateWithLifecycle()
     val installedModels by viewModel.installedModels.collectAsStateWithLifecycle()
     val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
@@ -69,6 +74,10 @@ fun MemoApp(viewModel: MemoViewModel) {
     val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
     val ephemeralReply by viewModel.ephemeralReply.collectAsStateWithLifecycle()
     val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
+    val saveProposal by viewModel.saveProposal.collectAsStateWithLifecycle()
+    val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
+    val onlineProviders by viewModel.onlineProviders.collectAsStateWithLifecycle()
+    val isRecordingOnlineStt by viewModel.isRecordingOnlineStt.collectAsStateWithLifecycle()
     val notes by viewModel.filteredNotes.collectAsStateWithLifecycle()
     val trashedNotes by viewModel.trashedNotes.collectAsStateWithLifecycle()
     val upcomingReminders by viewModel.upcomingReminders.collectAsStateWithLifecycle()
@@ -79,6 +88,19 @@ fun MemoApp(viewModel: MemoViewModel) {
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegroundChanged(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(feedback) {
         feedback?.let { msg ->
@@ -162,18 +184,26 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 journalEnabled = settings.journalEnabled,
                                 ephemeralReply = ephemeralReply,
                                 pendingAction = pendingAction,
-                                voiceState = voiceState,
+                                saveProposal = saveProposal,
+                                voiceState = voiceState.copy(
+                                    isListening = voiceState.isListening || isRecordingOnlineStt || voskState.isListening,
+                                    partialTranscript = voiceState.partialTranscript.ifBlank { voskState.partialText },
+                                ),
                                 llmState = llmState,
                                 streamingReply = streamingReply,
                                 isGenerating = isGenerating,
+                                handsFreeEnabled = settings.handsFreeEnabled,
+                                onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
-                                onStartListening = viewModel.voiceManager::startListening,
-                                onStopListening = viewModel.voiceManager::stopListening,
+                                onStartListening = viewModel::startVoiceInput,
+                                onStopListening = viewModel::stopVoiceInput,
                                 onInterruptSpeakingAndListen = viewModel::interruptAndListen,
                                 onStopGeneration = viewModel::stopGeneration,
                                 onReplayMessage = viewModel.voiceManager::speak,
                                 onConfirmPending = viewModel::confirmPendingAction,
                                 onCancelPending = viewModel::cancelPendingAction,
+                                onConfirmProposal = viewModel::confirmSaveProposal,
+                                onRejectProposal = viewModel::rejectSaveProposal,
                                 onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
                                 onClearVoiceError = viewModel.voiceManager::clearStatusMessage,
@@ -186,8 +216,10 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 upcomingReminders = upcomingReminders,
                                 categories = categories,
                                 searchQuery = searchQuery,
+                                semanticSearchEnabled = settings.semanticSearchEnabled,
                                 selectedCategory = selectedCategory,
                                 onSearchQueryChange = viewModel::onSearchQueryChanged,
+                                onSemanticSearchChange = viewModel::setSemanticSearchEnabled,
                                 onSelectCategory = viewModel::onCategorySelected,
                                 onSaveNote = viewModel::saveNote,
                                 onMoveToTrash = viewModel::moveNoteToTrash,
@@ -195,6 +227,18 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onDeletePermanently = viewModel::deletePermanently,
                                 onEmptyTrash = viewModel::emptyTrash,
                                 onAddCategory = viewModel::addCategory,
+                                auditReport = auditReport,
+                                hasLocalModel = installedModels.isNotEmpty(),
+                                onRequestAudit = viewModel::refreshMemoryAudit,
+                                onApplySuggestedCategory = viewModel::applySuggestedCategory,
+                                onAskAiSummary = {
+                                    navController.navigate(MemoDestination.PARLER.route) {
+                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    viewModel.askAiMemorySummary()
+                                },
                             )
                         }
                         composable(MemoDestination.REGLAGES.route) {
@@ -234,6 +278,21 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onDownloadCustomUrl = viewModel::downloadCustomModelUrl,
                                 onPauseDownload = viewModel::pauseModelDownload,
                                 onCancelDownload = viewModel::cancelModelDownload,
+                                onlineProviders = onlineProviders,
+                                onOnlineModeChange = viewModel::setOnlineModeEnabled,
+                                onOnlineTtsChange = viewModel::setOnlineTtsEnabled,
+                                onOnlineSttChange = viewModel::setOnlineSttEnabled,
+                                onUpsertProvider = viewModel::upsertOnlineProvider,
+                                onDeleteProvider = viewModel::deleteOnlineProvider,
+                                onToggleProviderEnabled = viewModel::toggleOnlineProviderEnabled,
+                                onMoveProviderUp = viewModel::moveOnlineProviderUp,
+                                onMoveProviderDown = viewModel::moveOnlineProviderDown,
+                                voskState = voskState,
+                                onPreferVoskChange = viewModel::setPreferVosk,
+                                onDownloadVosk = viewModel::downloadVoskModel,
+                                onImportVoskZip = viewModel::importVoskZip,
+                                onDeleteVosk = viewModel::deleteVoskModel,
+                                onSemanticSearchChange = viewModel::setSemanticSearchEnabled,
                             )
                         }
                     }

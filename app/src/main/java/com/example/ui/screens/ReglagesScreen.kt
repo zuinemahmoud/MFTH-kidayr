@@ -69,10 +69,14 @@ import com.example.llm.InstalledModel
 import com.example.llm.LlmEngineState
 import com.example.llm.LocalModelSpec
 import com.example.llm.RamAdvice
+import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
 import com.example.ui.components.LocalModelsSection
+import com.example.ui.components.OnlineSettingsSection
+import com.example.ui.components.VoskSettingsCard
 import com.example.voice.OfflinePackStatus
 import com.example.voice.VoiceUiState
+import com.example.voice.VoskUiState
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,6 +115,21 @@ fun ReglagesScreen(
     onDownloadCustomUrl: (String, String, String?) -> Unit,
     onPauseDownload: (String) -> Unit,
     onCancelDownload: (String, String) -> Unit,
+    onlineProviders: List<OnlineProviderConfig>,
+    onOnlineModeChange: (Boolean) -> Unit,
+    onOnlineTtsChange: (Boolean) -> Unit,
+    onOnlineSttChange: (Boolean) -> Unit,
+    onUpsertProvider: (OnlineProviderConfig) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onToggleProviderEnabled: (String, Boolean) -> Unit,
+    onMoveProviderUp: (String) -> Unit,
+    onMoveProviderDown: (String) -> Unit,
+    voskState: VoskUiState,
+    onPreferVoskChange: (Boolean) -> Unit,
+    onDownloadVosk: () -> Unit,
+    onImportVoskZip: (android.net.Uri) -> Unit,
+    onDeleteVosk: () -> Unit,
+    onSemanticSearchChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
@@ -260,6 +279,16 @@ fun ReglagesScreen(
             }
         }
 
+        // 2a. Dictée de secours Vosk (français hors ligne — Étape 5)
+        VoskSettingsCard(
+            voskState = voskState,
+            preferVosk = settings.preferVosk,
+            onPreferVoskChange = onPreferVoskChange,
+            onDownloadVosk = onDownloadVosk,
+            onImportVoskZip = onImportVoskZip,
+            onDeleteVosk = onDeleteVosk,
+        )
+
         // 2b. Cerveau local (LiteRT-LM — Étape 2)
         LocalModelsSection(
             ramAdvice = ramAdvice,
@@ -307,7 +336,7 @@ fun ReglagesScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-            Text("Enregistrement intelligent (prévu étape 3)", style = MaterialTheme.typography.titleSmall)
+            Text("Propositions de sauvegarde", style = MaterialTheme.typography.titleSmall)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,6 +354,27 @@ fun ReglagesScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Recherche par le sens", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Index local hors ligne par concepts et trigrammes (prêt pour EmbeddingGemma 2)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.semanticSearchEnabled,
+                    onCheckedChange = onSemanticSearchChange,
+                )
+            }
         }
 
         // 4. Rappels
@@ -494,18 +544,37 @@ fun ReglagesScreen(
             }
         }
 
-        // 6. Mode hors ligne & roadmap honnête
-        SettingsSectionCard(title = "Mode hors ligne & prochaines étapes", icon = Icons.Filled.CloudOff) {
+        // 5b. Mode en ligne (désactivé par défaut — Étape 4)
+        OnlineSettingsSection(
+            onlineModeEnabled = settings.onlineModeEnabled,
+            onlineTtsEnabled = settings.onlineTtsEnabled,
+            onlineSttEnabled = settings.onlineSttEnabled,
+            providers = onlineProviders,
+            onOnlineModeChange = onOnlineModeChange,
+            onOnlineTtsChange = onOnlineTtsChange,
+            onOnlineSttChange = onOnlineSttChange,
+            onUpsertProvider = onUpsertProvider,
+            onDeleteProvider = onDeleteProvider,
+            onToggleProviderEnabled = onToggleProviderEnabled,
+            onMoveProviderUp = onMoveProviderUp,
+            onMoveProviderDown = onMoveProviderDown,
+        )
+
+        // 6. Mode hors ligne & transparence technique
+        SettingsSectionCard(title = "Mode hors ligne et moteurs locaux", icon = Icons.Filled.CloudOff) {
             Text(
-                text = "Aucun serveur, aucun compte, aucun Firebase. Internet est utilisé uniquement si tu télécharges un modèle .litertlm.",
+                text = "Hors ligne prioritaire : aucun compte, aucun serveur, aucun Firebase. Le mode en ligne reste désactivé tant que tu ne l’actives pas.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "• Étape 3 : mémoire intelligente et propositions de sauvegarde.\n" +
-                    "• Étape 4 : mode en ligne chiffré (désactivé par défaut) et fallback.\n" +
-                    "• Étape 5 : Vosk français, mode mains libres et recherche par le sens.",
+                text = "• Voix hors ligne : reconnaissance Android sur l’appareil, secours Vosk français (.zip), mains libres actif uniquement à l’écran.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "• Recherche par le sens : index local sans modèle (concepts français + trigrammes). Le moteur est isolé pour accueillir des vecteurs EmbeddingGemma 2 ultérieurement.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
