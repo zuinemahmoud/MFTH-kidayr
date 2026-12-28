@@ -56,6 +56,7 @@ class VoiceManager(
     private var textToSpeech: TextToSpeech? = null
     private var ttsEnabled: Boolean = true
     private var speechRate: Float = 1.0f
+    private var currentLang: String = "fr"
     @Volatile private var activeUtterances: Int = 0
     var onSpeakingFinished: (() -> Unit)? = null
 
@@ -63,8 +64,14 @@ class VoiceManager(
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
 
     init {
-        checkOnDeviceSpeechSupport()
-        initTts()
+        checkOnDeviceSpeechSupport(currentLang)
+        initTts(currentLang)
+    }
+
+    fun setLanguage(lang: String) {
+        currentLang = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        checkOnDeviceSpeechSupport(currentLang)
+        initTts(currentLang)
     }
 
     fun updateTtsSettings(enabled: Boolean, rate: Float) {
@@ -76,14 +83,16 @@ class VoiceManager(
         }
     }
 
-    fun checkOnDeviceSpeechSupport() {
+    fun checkOnDeviceSpeechSupport(lang: String = currentLang) {
+        val langCode = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        val localeStr = if (langCode == "ar") "ar-SA" else "fr-FR"
         val available = SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
         if (!available) {
             _uiState.update {
                 it.copy(
                     onDeviceSttAvailable = false,
                     frenchPackStatus = OfflinePackStatus.UNAVAILABLE_ON_DEVICE,
-                    statusMessage = "La reconnaissance vocale hors ligne Android n’est pas disponible sur cet appareil. La saisie clavier reste disponible (et Vosk arrivera à l’étape 5).",
+                    statusMessage = "La reconnaissance vocale hors ligne Android n’est pas disponible sur cet appareil.",
                 )
             }
             return
@@ -96,7 +105,7 @@ class VoiceManager(
                 val checker = SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                 }
                 checker.checkRecognitionSupport(
                     intent,
@@ -106,14 +115,14 @@ class VoiceManager(
                             val installed = recognitionSupport.installedOnDeviceLanguages
                             val supported = recognitionSupport.supportedOnDeviceLanguages
                             val pending = recognitionSupport.pendingOnDeviceLanguages
-                            val hasFrenchInstalled = installed.any { it.startsWith("fr", ignoreCase = true) }
-                            val canDownloadFrench = supported.any { it.startsWith("fr", ignoreCase = true) }
-                            val isPending = pending.any { it.startsWith("fr", ignoreCase = true) }
+                            val hasLangInstalled = installed.any { it.startsWith(langCode, ignoreCase = true) }
+                            val canDownloadLang = supported.any { it.startsWith(langCode, ignoreCase = true) }
+                            val isPending = pending.any { it.startsWith(langCode, ignoreCase = true) }
 
                             val status = when {
-                                hasFrenchInstalled -> OfflinePackStatus.READY
+                                hasLangInstalled -> OfflinePackStatus.READY
                                 isPending -> OfflinePackStatus.DOWNLOADING
-                                canDownloadFrench -> OfflinePackStatus.MISSING_CAN_DOWNLOAD
+                                canDownloadLang -> OfflinePackStatus.MISSING_CAN_DOWNLOAD
                                 else -> OfflinePackStatus.UNAVAILABLE_ON_DEVICE
                             }
                             _uiState.update {
@@ -121,9 +130,9 @@ class VoiceManager(
                                     frenchPackStatus = status,
                                     statusMessage = when (status) {
                                         OfflinePackStatus.READY -> null
-                                        OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français hors ligne en cours…"
-                                        OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack vocal français hors ligne non installé. Tu peux le télécharger depuis les réglages ou le bouton ci-dessous."
-                                        else -> "Aucun pack hors ligne français détecté par Android."
+                                        OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack vocal hors ligne en cours…"
+                                        OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack vocal hors ligne non installé. Tu peux le télécharger depuis les réglages."
+                                        else -> "Aucun pack hors ligne détecté par Android pour $langCode."
                                     },
                                 )
                             }
@@ -134,7 +143,7 @@ class VoiceManager(
                             _uiState.update {
                                 it.copy(
                                     frenchPackStatus = OfflinePackStatus.UNKNOWN_LEGACY_API,
-                                    statusMessage = "Impossible de vérifier le pack français (code $error).",
+                                    statusMessage = "Impossible de vérifier le pack vocal (code $error).",
                                 )
                             }
                             checker.destroy()
@@ -153,19 +162,21 @@ class VoiceManager(
             _uiState.update {
                 it.copy(
                     frenchPackStatus = OfflinePackStatus.UNKNOWN_LEGACY_API,
-                    statusMessage = "Sous Android 12, vérifie dans les paramètres système que la saisie vocale française hors ligne est téléchargée.",
+                    statusMessage = "Vérifie dans les paramètres système que la saisie vocale hors ligne est téléchargée.",
                 )
             }
         }
     }
 
     fun triggerFrenchPackDownload() {
+        val langCode = currentLang
+        val localeStr = if (langCode == "ar") "ar-SA" else "fr-FR"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && _uiState.value.onDeviceSttAvailable) {
             try {
                 val downloader = SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                 }
                 _uiState.update { it.copy(frenchPackStatus = OfflinePackStatus.DOWNLOADING, downloadProgress = 0) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -182,7 +193,7 @@ class VoiceManager(
                                     it.copy(
                                         frenchPackStatus = OfflinePackStatus.READY,
                                         downloadProgress = null,
-                                        statusMessage = "Pack français hors ligne installé.",
+                                        statusMessage = "Pack vocal hors ligne installé.",
                                     )
                                 }
                                 downloader.destroy()
@@ -203,7 +214,7 @@ class VoiceManager(
                                     it.copy(
                                         frenchPackStatus = OfflinePackStatus.MISSING_CAN_DOWNLOAD,
                                         downloadProgress = null,
-                                        statusMessage = "Échec du téléchargement du pack français (code $error).",
+                                        statusMessage = "Échec du téléchargement du pack vocal (code $error).",
                                     )
                                 }
                                 downloader.destroy()
@@ -214,7 +225,7 @@ class VoiceManager(
                     downloader.triggerModelDownload(intent)
                     _uiState.update {
                         it.copy(
-                            statusMessage = "Demande de téléchargement du pack français envoyée à Android.",
+                            statusMessage = "Demande de téléchargement du pack vocal envoyée à Android.",
                         )
                     }
                     downloader.destroy()
@@ -245,37 +256,39 @@ class VoiceManager(
         }
     }
 
-    private fun initTts() {
+    private fun initTts(lang: String = currentLang) {
+        val langCode = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        val targetLocale = if (langCode == "ar") Locale("ar") else Locale.FRANCE
         textToSpeech = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val tts = textToSpeech ?: return@TextToSpeech
                 tts.setSpeechRate(speechRate)
                 val voices = tts.voices.orEmpty()
-                val offlineFrench = voices
-                    .filter { it.locale.language.equals("fr", ignoreCase = true) && !it.isNetworkConnectionRequired }
+                val offlineVoice = voices
+                    .filter { it.locale.language.equals(langCode, ignoreCase = true) && !it.isNetworkConnectionRequired }
                     .sortedWith(
-                        compareByDescending<Voice> { it.locale.country.equals("FR", ignoreCase = true) }
+                        compareByDescending<Voice> { it.locale.country.equals(if (langCode == "ar") "SA" else "FR", ignoreCase = true) }
                             .thenByDescending { it.quality }
                     )
                     .firstOrNull()
 
-                if (offlineFrench != null) {
-                    tts.voice = offlineFrench
+                if (offlineVoice != null) {
+                    tts.voice = offlineVoice
                     _uiState.update {
                         it.copy(
                             ttsReady = true,
                             offlineTtsAvailable = true,
-                            activeVoiceName = "${offlineFrench.locale.displayName} (hors ligne)",
+                            activeVoiceName = "${offlineVoice.locale.displayName} (hors ligne)",
                         )
                     }
                 } else {
-                    val langResult = tts.setLanguage(Locale.FRANCE)
+                    val langResult = tts.setLanguage(targetLocale)
                     val ok = langResult != TextToSpeech.LANG_MISSING_DATA && langResult != TextToSpeech.LANG_NOT_SUPPORTED
                     _uiState.update {
                         it.copy(
                             ttsReady = ok,
                             offlineTtsAvailable = false,
-                            activeVoiceName = if (ok) "Voix française système" else "Aucune voix française hors ligne",
+                            activeVoiceName = if (ok) "Voix ${if (langCode == "ar") "arabe" else "française"} système" else "Aucune voix hors ligne",
                         )
                     }
                 }

@@ -34,6 +34,15 @@ object DeviceActionHelper {
         "plans" to listOf("maps", "plans"),
         "gmail" to listOf("gmail", "mail", "email"),
         "mail" to listOf("gmail", "mail", "email", "courrier"),
+        "الكاميرا" to listOf("camera", "photo", "appareil"),
+        "كاميرا" to listOf("camera", "photo"),
+        "الصور" to listOf("photos", "gallery", "galerie"),
+        "الساعة" to listOf("clock", "alarm", "horloge"),
+        "الرسائل" to listOf("messaging", "message", "sms"),
+        "جهات الاتصال" to listOf("contacts"),
+        "الإعدادات" to listOf("settings", "parametres"),
+        "يوتيوب" to listOf("youtube"),
+        "خرائط" to listOf("maps", "plans"),
     )
 
     fun openAppByName(context: Context, rawQuery: String): Pair<Boolean, String> {

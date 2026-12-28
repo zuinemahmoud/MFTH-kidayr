@@ -34,10 +34,12 @@ data class VoskUiState(
 
 class VoskManager(
     private val context: Context,
+    private val language: String = "fr",
     private val onFinalTranscript: (String) -> Unit,
 ) {
     private val voskRoot = File(context.filesDir, "vosk").apply { mkdirs() }
-    private val modelDir = File(voskRoot, "model-fr")
+    private val isArabic = language.lowercase().startsWith("ar")
+    private val modelDir = File(voskRoot, if (isArabic) "model-ar" else "model-fr")
 
     private var voskModel: Model? = null
     private var speechService: SpeechService? = null
@@ -55,10 +57,12 @@ class VoskManager(
         _uiState.update { it.copy(isInstalled = valid, modelSizeBytes = size) }
     }
 
-    suspend fun downloadFrenchModel(): Result<Unit> = withContext(Dispatchers.IO) {
-        val zipFile = File(voskRoot, "vosk-small-fr.zip")
+    suspend fun downloadModel(): Result<Unit> = withContext(Dispatchers.IO) {
+        val zipFile = File(voskRoot, if (isArabic) "vosk-small-ar.zip" else "vosk-small-fr.zip")
+        val modelUrl = if (isArabic) SMALL_AR_MODEL_URL else SMALL_FR_MODEL_URL
+        val langName = if (isArabic) "arabe" else "français"
         _uiState.update {
-            it.copy(isDownloading = true, downloadProgress = 0f, statusMessage = "Téléchargement du modèle Vosk français…")
+            it.copy(isDownloading = true, downloadProgress = 0f, statusMessage = "Téléchargement du modèle Vosk $langName…")
         }
         var conn: HttpURLConnection? = null
         try {
@@ -277,8 +281,11 @@ class VoskManager(
         return runCatching { JSONObject(raw).optString(key, "").trim() }.getOrDefault("")
     }
 
+    suspend fun downloadFrenchModel(): Result<Unit> = downloadModel()
+
     companion object {
         const val SMALL_FR_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip"
+        const val SMALL_AR_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ar-0.22.zip"
         private const val SAMPLE_RATE = 16000.0f
     }
 }

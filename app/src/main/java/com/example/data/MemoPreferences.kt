@@ -49,6 +49,7 @@ data class MemoSettings(
     val psychologyTone: String = "Empathique & bienveillant",
     val customPersonalityInstructions: String = "",
     val fastAnswerMode: Boolean = true,
+    val appLanguage: String = "fr",
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -78,6 +79,7 @@ class MemoPreferences(private val context: Context) {
         val PSYCHOLOGY_TONE = stringPreferencesKey("psychology_tone")
         val CUSTOM_PERSONALITY_INSTRUCTIONS = stringPreferencesKey("custom_personality_instructions")
         val FAST_ANSWER_MODE = booleanPreferencesKey("fast_answer_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
@@ -107,6 +109,7 @@ class MemoPreferences(private val context: Context) {
             psychologyTone = prefs[Keys.PSYCHOLOGY_TONE] ?: "Empathique & bienveillant",
             customPersonalityInstructions = prefs[Keys.CUSTOM_PERSONALITY_INSTRUCTIONS] ?: "",
             fastAnswerMode = prefs[Keys.FAST_ANSWER_MODE] ?: true,
+            appLanguage = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "fr",
         )
     }
 
@@ -201,5 +204,10 @@ class MemoPreferences(private val context: Context) {
 
     suspend fun setFastAnswerMode(enabled: Boolean) {
         context.memoDataStore.edit { it[Keys.FAST_ANSWER_MODE] = enabled }
+    }
+
+    suspend fun setAppLanguage(lang: String) {
+        val clean = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        context.memoDataStore.edit { it[Keys.APP_LANGUAGE] = clean }
     }
 }
