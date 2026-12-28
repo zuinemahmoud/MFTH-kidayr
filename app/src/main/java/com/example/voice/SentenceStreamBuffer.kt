@@ -8,6 +8,7 @@ class SentenceStreamBuffer(
     private val onSentenceReady: (String) -> Unit,
 ) {
     private val buffer = StringBuilder()
+    private var emittedAny = false
 
     fun append(chunk: String) {
         if (chunk.isEmpty()) return
@@ -21,6 +22,7 @@ class SentenceStreamBuffer(
 
     fun reset() {
         buffer.clear()
+        emittedAny = false
     }
 
     private fun flushCompleteSentences(forceAll: Boolean) {
@@ -31,12 +33,14 @@ class SentenceStreamBuffer(
                 val sentence = content.substring(0, boundaryIndex + 1).trim()
                 buffer.delete(0, boundaryIndex + 1)
                 if (sentence.any { it.isLetterOrDigit() }) {
+                    emittedAny = true
                     onSentenceReady(sentence)
                 }
             } else if (forceAll) {
                 val remaining = content.trim()
                 buffer.clear()
                 if (remaining.any { it.isLetterOrDigit() }) {
+                    emittedAny = true
                     onSentenceReady(remaining)
                 }
             } else {
@@ -50,16 +54,22 @@ class SentenceStreamBuffer(
             val ch = text[i]
             when (ch) {
                 '\n' -> return i
-                '.', '!', '?' -> {
-                    // Avoid splitting decimals like 3.14 or abbreviations when followed immediately by a letter/digit
+                '.', '!', '?', '؟' -> {
                     val next = text.getOrNull(i + 1)
                     if (next == null || next.isWhitespace() || next == '»' || next == '"') {
-                        if (i >= 4) return i
+                        if (i >= 3) return i
                     }
                 }
-                ';', ':' -> {
+                ',', '،' -> {
+                    // Flush the very first clause quickly so voice response begins immediately
                     val next = text.getOrNull(i + 1)
-                    if (i >= 55 && (next == null || next.isWhitespace())) {
+                    if (!emittedAny && i >= 24 && (next == null || next.isWhitespace())) {
+                        return i
+                    }
+                }
+                ';', '؛', ':' -> {
+                    val next = text.getOrNull(i + 1)
+                    if (i >= 36 && (next == null || next.isWhitespace())) {
                         return i
                     }
                 }

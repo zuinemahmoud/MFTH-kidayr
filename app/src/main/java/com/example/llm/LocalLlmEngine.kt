@@ -59,6 +59,7 @@ class LocalLlmEngine {
             _state.value = LlmEngineState.Loading(displayName)
 
             try {
+                val t0 = System.currentTimeMillis()
                 val config = EngineConfig(
                     modelPath = file.absolutePath,
                     backend = Backend.CPU(),
@@ -69,16 +70,22 @@ class LocalLlmEngine {
                 loadedFileName = file.name
                 loadedPath = file.absolutePath
                 _state.value = LlmEngineState.Ready(displayName, file.name)
+                com.example.domain.AppDiagnostics.log(
+                    "LLM",
+                    "Modèle $displayName chargé en ${System.currentTimeMillis() - t0} ms",
+                )
                 Result.success(Unit)
             } catch (e: OutOfMemoryError) {
                 closeInternal()
                 val msg = "Mémoire insuffisante pour charger $displayName. Essaie un modèle plus léger (Gemma 3 1B ou Qwen3 0.6B)."
                 _state.value = LlmEngineState.Error(msg)
+                com.example.domain.AppDiagnostics.log("LLM", msg, com.example.domain.DiagLevel.ERROR)
                 Result.failure(IllegalStateException(msg, e))
             } catch (e: Throwable) {
                 closeInternal()
                 val msg = "Impossible de charger $displayName : ${e.localizedMessage ?: "format invalide ou incompatible"}"
                 _state.value = LlmEngineState.Error(msg)
+                com.example.domain.AppDiagnostics.log("LLM", msg, com.example.domain.DiagLevel.ERROR)
                 Result.failure(e)
             }
         }
@@ -87,6 +94,7 @@ class LocalLlmEngine {
     fun streamReply(
         prompt: String,
         systemInstruction: String,
+        fastMode: Boolean = true,
     ): Flow<String> = flow {
         val activeEngine = mutex.withLock { engine }
             ?: error("Aucun modèle local chargé.")
@@ -94,16 +102,19 @@ class LocalLlmEngine {
         val config = ConversationConfig(
             systemInstruction = Contents.of(systemInstruction),
             samplerConfig = SamplerConfig(
-                topK = 40,
+                topK = if (fastMode) 24 else 40,
                 topP = 0.9,
-                temperature = 0.5,
+                temperature = if (fastMode) 0.4 else 0.6,
             ),
         )
 
         var conversation: Conversation? = null
         try {
             conversation = activeEngine.createConversation(config)
-            conversation.sendMessageAsync(prompt).collect { message ->
+            conversation.sendMessageStream(
+                text = prompt,
+                maxOutputToken = if (fastMode) 110 else 280,
+            ).collect { message ->
                 val chunk = message.toString()
                 if (chunk.isNotEmpty()) {
                     emit(chunk)

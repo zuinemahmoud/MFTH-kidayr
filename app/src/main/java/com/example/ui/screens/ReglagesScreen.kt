@@ -6,24 +6,34 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
@@ -55,14 +65,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.AppThemePalette
 import com.example.data.MemoSettings
 import com.example.data.SaveBehavior
+import com.example.data.SttEngineMode
 import com.example.data.ThemeMode
 import com.example.domain.FrenchDateParser
 import com.example.llm.DownloadState
@@ -73,17 +87,20 @@ import com.example.llm.RamAdvice
 import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
 import com.example.domain.LearnedFact
+import com.example.ui.components.DebugDiagnosticsSheet
 import com.example.ui.components.LearnedMemoryCard
 import com.example.ui.components.LocalModelsSection
 import com.example.ui.components.OnlineSettingsSection
 import com.example.ui.components.PersonalitySettingsCard
+import com.example.ui.components.VoiceLibrarySheet
 import com.example.ui.components.VoskSettingsCard
 import com.example.voice.OfflinePackStatus
+import com.example.voice.TtsVoiceItem
 import com.example.voice.VoiceUiState
 import com.example.voice.VoskUiState
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReglagesScreen(
     settings: MemoSettings,
@@ -91,6 +108,16 @@ fun ReglagesScreen(
     activeNoteCount: Int,
     journalCount: Int,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onThemePaletteChange: (AppThemePalette) -> Unit,
+    onSttEngineModeChange: (SttEngineMode) -> Unit,
+    onSelectVoice: (TtsVoiceItem) -> Unit,
+    onPreviewVoice: (TtsVoiceItem) -> Unit,
+    onDownloadAndroidVoices: () -> Unit,
+    onRefreshVoices: () -> Unit,
+    onDownloadSttPack: (String) -> Unit,
+    onTtsPitchChange: (Float) -> Unit,
+    onStartTestStt: () -> Unit,
+    onShowFeedback: (String) -> Unit,
     onAppLanguageChange: (String) -> Unit,
     onJournalEnabledChange: (Boolean) -> Unit,
     onClearJournal: () -> Unit,
@@ -147,6 +174,8 @@ fun ReglagesScreen(
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
+    var showVoiceLibrary by remember { mutableStateOf(false) }
+    var showDebugSheet by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -229,9 +258,9 @@ fun ReglagesScreen(
             )
         }
 
-        // 1. Apparence
+        // 1. Apparence & Thèmes
         SettingsSectionCard(
-            title = if (isArabic) "المظهر" else "Apparence",
+            title = if (isArabic) "المظهر والألوان" else "Apparence & Thèmes",
             icon = Icons.Filled.Palette,
         ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -241,18 +270,49 @@ fun ReglagesScreen(
                         onClick = { onThemeModeChange(mode) },
                         shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
                     ) {
-                        Text(
-                            if (isArabic) {
-                                when (mode) {
-                                    ThemeMode.SYSTEM -> "النظام"
-                                    ThemeMode.LIGHT -> "فاتح"
-                                    ThemeMode.DARK -> "داكن"
-                                }
-                            } else {
-                                mode.labelFr
-                            }
-                        )
+                        Text(if (isArabic) mode.labelAr else mode.labelFr)
                     }
+                }
+            }
+            Text(
+                text = if (isArabic) "لوحة الألوان" else "Palette de couleurs",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppThemePalette.entries.forEach { palette ->
+                    val selected = settings.themePalette == palette
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onThemePaletteChange(palette) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(palette.previewHex))
+                                    .border(
+                                        width = if (selected) 2.dp else 0.dp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                        },
+                        label = { Text(if (isArabic) palette.labelAr else palette.labelFr) },
+                        modifier = Modifier.testTag("theme_palette_${palette.name}"),
+                    )
                 }
             }
         }
@@ -281,42 +341,48 @@ fun ReglagesScreen(
             onClearAll = onClearLearnedFacts,
         )
 
-        // 2. Voix hors ligne (STT + TTS)
+        // 2. Voix Android (STT natif + TTS + Bibliothèque des voix)
         SettingsSectionCard(
-            title = if (isArabic) "الصوت دون إنترنت" else "Voix hors ligne",
+            title = if (isArabic) "الصوت والمكتبة الصوتية (Android)" else "Voix Android & Bibliothèque",
             icon = Icons.Filled.Mic,
         ) {
+            Text(
+                text = if (isArabic) "محرك الاستماع (STT)" else "Moteur de dictée (STT)",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SttEngineMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.sttEngineMode == mode,
+                        onClick = { onSttEngineModeChange(mode) },
+                        label = { Text(if (isArabic) mode.labelAr else mode.labelFr) },
+                        modifier = Modifier.testTag("stt_mode_${mode.name}"),
+                    )
+                }
+            }
+
             val sttLabel = if (isArabic) {
                 when (voiceState.frenchPackStatus) {
-                    OfflinePackStatus.READY -> "حزمة اللغة العربية دون إنترنت مثبتة"
-                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "حزمة اللغة العربية دون إنترنت غير مثبتة"
-                    OfflinePackStatus.DOWNLOADING -> "جاري تحميل الحزمة العربية…"
-                    OfflinePackStatus.UNAVAILABLE_ON_DEVICE -> "الإملاء دون إنترنت غير متاح على هذا الجهاز"
-                    OfflinePackStatus.UNKNOWN_LEGACY_API -> "يرجى التحقق من إعدادات النظام"
-                    OfflinePackStatus.CHECKING -> "جاري الفحص…"
+                    OfflinePackStatus.READY -> "أندرويد جاهز دون إنترنت والأصلي متاح فوراً"
+                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "الصوت الأصلي متاح فوراً · الحزمة دون إنترنت قابلة للتحميل"
+                    OfflinePackStatus.DOWNLOADING -> "جاري تحميل الحزمة دون إنترنت…"
+                    else -> if (voiceState.nativeSttAvailable) "الإملاء الأصلي لأندرويد جاهز فوراً" else "الإملاء غير متاح"
                 }
             } else {
                 when (voiceState.frenchPackStatus) {
-                    OfflinePackStatus.READY -> "Pack français hors ligne installé"
-                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack français hors ligne manquant"
-                    OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français…"
-                    OfflinePackStatus.UNAVAILABLE_ON_DEVICE -> "Dictée hors ligne indisponible sur cet appareil"
-                    OfflinePackStatus.UNKNOWN_LEGACY_API -> "Vérification système requise (Android 12)"
-                    OfflinePackStatus.CHECKING -> "Vérification en cours…"
+                    OfflinePackStatus.READY -> "Android Natif + pack hors ligne prêts"
+                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Android Natif prêt dès maintenant · pack hors ligne téléchargeable"
+                    OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack hors ligne…"
+                    else -> if (voiceState.nativeSttAvailable) "Android Natif prêt dès le démarrage" else "Dictée indisponible"
                 }
             }
             Text(
-                if (isArabic) "التعرف على الكلام (Android)" else "Reconnaissance vocale (Android)",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
                 text = sttLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (voiceState.frenchPackStatus == OfflinePackStatus.READY) {
-                    MaterialTheme.colorScheme.secondary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = MaterialTheme.colorScheme.secondary,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -327,11 +393,11 @@ fun ReglagesScreen(
                 }
                 if (voiceState.frenchPackStatus == OfflinePackStatus.MISSING_CAN_DOWNLOAD) {
                     Button(onClick = onDownloadFrenchPack, modifier = Modifier.weight(1f)) {
-                        Text(if (isArabic) "تحميل" else "Télécharger")
+                        Text(if (isArabic) "تحميل الحزمة" else "Télécharger pack")
                     }
                 } else {
                     OutlinedButton(onClick = onOpenVoiceSettings, modifier = Modifier.weight(1f)) {
-                        Text(if (isArabic) "الإعدادات" else "Paramètres")
+                        Text(if (isArabic) "إعدادات الصوت" else "Paramètres")
                     }
                 }
             }
@@ -344,9 +410,12 @@ fun ReglagesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Réponses parlées (TTS)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = voiceState.activeVoiceName.ifBlank { "Initialisation…" },
+                        if (isArabic) "الردود الصوتية (TTS)" else "Réponses parlées (TTS)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = voiceState.activeVoiceName.ifBlank { if (isArabic) "جاري التهيئة…" else "Initialisation…" },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (voiceState.offlineTtsAvailable) {
                             MaterialTheme.colorScheme.secondary
@@ -360,15 +429,41 @@ fun ReglagesScreen(
 
             if (settings.ttsEnabled) {
                 Text(
-                    text = String.format(Locale.FRANCE, "Vitesse de parole : %.1f×", settings.ttsSpeechRate),
+                    text = String.format(Locale.FRANCE, if (isArabic) "السرعة : %.2f×" else "Vitesse de parole : %.2f×", settings.ttsSpeechRate),
                     style = MaterialTheme.typography.labelMedium,
                 )
                 Slider(
                     value = settings.ttsSpeechRate,
                     onValueChange = onTtsRateChange,
-                    valueRange = 0.7f..1.4f,
-                    steps = 6,
+                    valueRange = 0.7f..1.5f,
+                    steps = 7,
                 )
+                Text(
+                    text = String.format(Locale.FRANCE, if (isArabic) "نبرة الصوت : %.2f" else "Hauteur de voix : %.2f", settings.ttsPitch),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Slider(
+                    value = settings.ttsPitch,
+                    onValueChange = onTtsPitchChange,
+                    valueRange = 0.8f..1.25f,
+                    steps = 8,
+                )
+                Button(
+                    onClick = { showVoiceLibrary = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_voice_library_button"),
+                ) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isArabic) {
+                            "فتح مكتبة الأصوات والتحميل (${voiceState.availableVoices.size})"
+                        } else {
+                            "Bibliothèque des voix & téléchargements (${voiceState.availableVoices.size})"
+                        }
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -376,10 +471,10 @@ fun ReglagesScreen(
                     OutlinedButton(onClick = onTestTts, modifier = Modifier.weight(1f)) {
                         Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tester")
+                        Text(if (isArabic) "اختبار" else "Tester")
                     }
                     OutlinedButton(onClick = onOpenTtsSettings, modifier = Modifier.weight(1f)) {
-                        Text("Voix Android")
+                        Text(if (isArabic) "أصوات أندرويد" else "Système TTS")
                     }
                 }
             }
@@ -685,9 +780,51 @@ fun ReglagesScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            OutlinedButton(
+                onClick = { showDebugSheet = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_debug_button"),
+            ) {
+                Icon(Icons.Filled.BugReport, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (isArabic) "فتح التشخيص وسجل الأداء" else "Ouvrir le diagnostic & débug")
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+    }
+
+    if (showVoiceLibrary) {
+        VoiceLibrarySheet(
+            voiceState = voiceState,
+            isArabic = isArabic,
+            assistantName = settings.assistantName,
+            onDismiss = { showVoiceLibrary = false },
+            onSelectVoice = onSelectVoice,
+            onPreviewVoice = onPreviewVoice,
+            onDownloadAndroidVoices = onDownloadAndroidVoices,
+            onRefreshVoices = onRefreshVoices,
+            onDownloadSttPack = onDownloadSttPack,
+            onOpenVoiceInputSettings = onOpenVoiceSettings,
+        )
+    }
+
+    if (showDebugSheet) {
+        DebugDiagnosticsSheet(
+            voiceState = voiceState,
+            llmState = llmState,
+            isArabic = isArabic,
+            onDismiss = { showDebugSheet = false },
+            onTestTts = onTestTts,
+            onTestStt = {
+                showDebugSheet = false
+                onStartTestStt()
+            },
+            onLogsCopied = {
+                onShowFeedback(if (isArabic) "تم نسخ السجل." else "Logs copiés dans le presse-papiers.")
+            },
+        )
     }
 
     if (showClearJournalConfirm) {

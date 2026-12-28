@@ -9,13 +9,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.MemoApplication
 import com.example.backup.DailyBackupWorker
+import com.example.data.AppThemePalette
 import com.example.data.CustomCategoryEntity
 import com.example.data.DefaultCategories
 import com.example.data.JournalEntryEntity
 import com.example.data.MemoNoteEntity
 import com.example.data.MemoSettings
 import com.example.data.SaveBehavior
+import com.example.data.SttEngineMode
 import com.example.data.ThemeMode
+import com.example.domain.AppDiagnostics
+import com.example.domain.DiagLevel
 import com.example.domain.FrenchDateParser
 import com.example.domain.DeviceActionHelper
 import com.example.domain.LearnedFact
@@ -39,6 +43,7 @@ import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
 import com.example.voice.OfflinePackStatus
 import com.example.voice.SentenceStreamBuffer
+import com.example.voice.TtsVoiceItem
 import com.example.voice.VoiceManager
 import com.example.voice.VoiceUiState
 import com.example.voice.VoskManager
@@ -146,6 +151,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
     private var generationJob: Job? = null
+    private var lastTurnStartMs: Long = 0L
+
+    private val _isInteractiveVoiceOpen = MutableStateFlow(false)
+    val isInteractiveVoiceOpen: StateFlow<Boolean> = _isInteractiveVoiceOpen.asStateFlow()
 
     val filteredNotes: StateFlow<List<MemoNoteEntity>> = combine(
         _searchQuery,
@@ -166,10 +175,19 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         voiceManager.onSpeakingFinished = {
-            if (isAppInForeground && settings.value.handsFreeEnabled && !isHandsFreeListeningSuspendedByUser && !_isGenerating.value) {
+            val shouldContinue = isAppInForeground &&
+                (settings.value.handsFreeEnabled || _isInteractiveVoiceOpen.value) &&
+                !isHandsFreeListeningSuspendedByUser &&
+                !_isGenerating.value
+            if (shouldContinue) {
                 viewModelScope.launch {
-                    delay(350L)
-                    if (isAppInForeground && settings.value.handsFreeEnabled && !voiceState.value.isSpeaking && !_isGenerating.value) {
+                    delay(240L)
+                    if (isAppInForeground &&
+                        (settings.value.handsFreeEnabled || _isInteractiveVoiceOpen.value) &&
+                        !isHandsFreeListeningSuspendedByUser &&
+                        !voiceState.value.isSpeaking &&
+                        !_isGenerating.value
+                    ) {
                         startVoiceInput()
                     }
                 }
@@ -177,8 +195,18 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             var lastLang: String? = null
+            var lastSttMode: SttEngineMode? = null
             prefs.settingsFlow.collect { s ->
-                voiceManager.updateTtsSettings(s.ttsEnabled, s.ttsSpeechRate)
+                voiceManager.updateTtsSettings(
+                    enabled = s.ttsEnabled,
+                    rate = s.ttsSpeechRate,
+                    pitch = s.ttsPitch,
+                    selectedVoiceName = s.selectedTtsVoiceName,
+                )
+                if (lastSttMode != s.sttEngineMode) {
+                    lastSttMode = s.sttEngineMode
+                    voiceManager.updateSttEngineMode(s.sttEngineMode)
+                }
                 if (lastLang != s.appLanguage) {
                     lastLang = s.appLanguage
                     voiceManager.setLanguage(s.appLanguage)
@@ -214,15 +242,17 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             val started = onlineAudio.startRecording()
             if (started != null) {
                 _isRecordingOnlineStt.value = true
+                AppDiagnostics.updateSttEngine("STT en ligne")
                 return
             }
         }
 
-        // 2. Vosk offline backup if preferred OR if Android on-device French pack isn't ready
-        val androidReady = voiceState.value.onDeviceSttAvailable &&
-            voiceState.value.frenchPackStatus == OfflinePackStatus.READY
-        val shouldUseVosk = voskState.value.isInstalled && (s.preferVosk || !androidReady)
+        // 2. Vosk offline if explicitly selected (or when no Android STT is available at all)
+        val noAndroidStt = !voiceState.value.nativeSttAvailable && !voiceState.value.onDeviceSttAvailable
+        val shouldUseVosk = voskState.value.isInstalled &&
+            (s.sttEngineMode == SttEngineMode.VOSK || s.preferVosk || noAndroidStt)
         if (shouldUseVosk) {
+            AppDiagnostics.updateSttEngine("Vosk Hors ligne")
             viewModelScope.launch {
                 val ok = voskManager.startListening()
                 if (!ok) {
@@ -232,7 +262,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // 3. Default: Android on-device SpeechRecognizer
+        // 3. Default from startup: fast Native Android SpeechRecognizer (auto-upgrades to on-device if installed)
         voiceManager.startListening()
     }
 
@@ -305,9 +335,41 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setInteractiveVoiceOpen(open: Boolean) {
+        _isInteractiveVoiceOpen.value = open
+        if (!open) {
+            isHandsFreeListeningSuspendedByUser = true
+        } else {
+            isHandsFreeListeningSuspendedByUser = false
+        }
+    }
+
+    fun showFeedback(message: String) {
+        _feedbackMessage.value = message
+    }
+
+    fun saveMessageAsQuickNote(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val title = clean.lineSequence().firstOrNull()?.take(48)?.ifBlank { "Mémo" } ?: "Mémo"
+            repo.saveNote(
+                MemoNoteEntity(
+                    title = title,
+                    content = clean,
+                    category = "Divers",
+                    colorKey = DefaultCategories.colorKeyFor("Divers"),
+                )
+            )
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) "تم حفظ الرسالة كملاحظة." else "Message enregistré dans tes fiches."
+        }
+    }
+
     fun submitUserMessage(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        lastTurnStartMs = System.currentTimeMillis()
         // Interrupt any ongoing reply before handling the new input.
         if (_isGenerating.value) stopGeneration()
         voiceManager.stopSpeaking()
@@ -679,7 +741,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         _streamingReply.value = ""
 
         try {
-            llmEngine.streamReply(fullPrompt, systemInstruction).collect { chunk ->
+            llmEngine.streamReply(fullPrompt, systemInstruction, fastMode = currentSettings.fastAnswerMode).collect { chunk ->
                 accumulated.append(chunk)
                 _streamingReply.value = accumulated.toString()
                 sentenceBuffer.append(chunk)
@@ -721,6 +783,12 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             if (shortConversationCache.size > 4) {
                 shortConversationCache.removeAt(0)
             }
+        }
+        val elapsed = if (lastTurnStartMs > 0L) (System.currentTimeMillis() - lastTurnStartMs).also { lastTurnStartMs = 0L } else null
+        if (elapsed != null) {
+            AppDiagnostics.recordLatency("ENGINE", elapsed, source)
+        } else {
+            AppDiagnostics.log("ENGINE", "Réponse générée ($source)")
         }
         if (journalEnabled) {
             repo.addJournalEntry(
@@ -999,6 +1067,47 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setThemePalette(palette: AppThemePalette) {
+        viewModelScope.launch { prefs.setThemePalette(palette) }
+    }
+
+    fun setSttEngineMode(mode: SttEngineMode) {
+        viewModelScope.launch {
+            prefs.setSttEngineMode(mode)
+            voiceManager.updateSttEngineMode(mode)
+        }
+    }
+
+    fun selectTtsVoice(voice: TtsVoiceItem) {
+        viewModelScope.launch {
+            prefs.setSelectedTtsVoiceName(voice.name)
+            voiceManager.selectVoice(voice.name)
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) {
+                "تم اختيار الصوت: ${voice.displayName}"
+            } else {
+                "Voix sélectionnée : ${voice.displayName}"
+            }
+        }
+    }
+
+    fun previewTtsVoice(voice: TtsVoiceItem) {
+        viewModelScope.launch {
+            prefs.setSelectedTtsVoiceName(voice.name)
+            voiceManager.selectVoice(voice.name)
+            val sample = if (voice.languageCode == "ar" || settings.value.appLanguage.startsWith("ar")) {
+                "مرحباً، أنا ${settings.value.assistantName}. هذا نموذج من صوتي الجديد."
+            } else {
+                "Bonjour, je suis ${settings.value.assistantName}. Voici un extrait de cette voix."
+            }
+            voiceManager.speak(sample)
+        }
+    }
+
+    fun setTtsPitch(pitch: Float) {
+        viewModelScope.launch { prefs.setTtsPitch(pitch) }
     }
 
     fun setJournalEnabled(enabled: Boolean) {

@@ -13,10 +13,26 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-enum class ThemeMode(val labelFr: String) {
-    SYSTEM("Système"),
-    LIGHT("Clair"),
-    DARK("Sombre"),
+enum class ThemeMode(val labelFr: String, val labelAr: String) {
+    SYSTEM("Système", "النظام"),
+    LIGHT("Clair", "فاتح"),
+    DARK("Sombre", "داكن"),
+}
+
+enum class AppThemePalette(val labelFr: String, val labelAr: String, val previewHex: Long) {
+    CHATGPT_SLATE("Émeraude", "زمردي", 0xFF10A37F),
+    PAPER("Papier & Encre", "ورق وحبر", 0xFFCC5432),
+    MIDNIGHT_OCEAN("Océan", "محيط", 0xFF2563EB),
+    FOREST_SAGE("Forêt", "غابة", 0xFF2E7D5B),
+    SUNSET_AMBER("Soleil", "غروب", 0xFFD97706),
+    LAVENDER_DUSK("Lavande", "خزامى", 0xFF7C3AED),
+}
+
+enum class SttEngineMode(val labelFr: String, val labelAr: String) {
+    AUTO("Auto (Rapide)", "تلقائي (سريع)"),
+    ANDROID_NATIVE("Android Natif", "أندرويد الأصلي"),
+    ANDROID_OFFLINE("Android Hors ligne", "أندرويد دون إنترنت"),
+    VOSK("Vosk Hors ligne", "Vosk دون إنترنت"),
 }
 
 enum class SaveBehavior(val labelFr: String, val subtitleFr: String) {
@@ -27,10 +43,14 @@ enum class SaveBehavior(val labelFr: String, val subtitleFr: String) {
 
 data class MemoSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themePalette: AppThemePalette = AppThemePalette.CHATGPT_SLATE,
+    val sttEngineMode: SttEngineMode = SttEngineMode.AUTO,
+    val selectedTtsVoiceName: String? = null,
+    val ttsPitch: Float = 1.0f,
     val journalEnabled: Boolean = true,
     val saveBehavior: SaveBehavior = SaveBehavior.ASK,
     val ttsEnabled: Boolean = true,
-    val ttsSpeechRate: Float = 1.0f,
+    val ttsSpeechRate: Float = 1.05f,
     val eveningSummaryEnabled: Boolean = false,
     val eveningSummaryHour: Int = 20,
     val eveningSummaryMinute: Int = 0,
@@ -57,6 +77,10 @@ private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStor
 class MemoPreferences(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val STT_ENGINE_MODE = stringPreferencesKey("stt_engine_mode")
+        val SELECTED_TTS_VOICE = stringPreferencesKey("selected_tts_voice")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
         val JOURNAL_ENABLED = booleanPreferencesKey("journal_enabled")
         val SAVE_BEHAVIOR = stringPreferencesKey("save_behavior")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
@@ -83,14 +107,23 @@ class MemoPreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
+        val preferVoskLegacy = prefs[Keys.PREFER_VOSK] ?: false
+        val sttMode = prefs[Keys.STT_ENGINE_MODE]?.let { runCatching { SttEngineMode.valueOf(it) }.getOrNull() }
+            ?: if (preferVoskLegacy) SttEngineMode.VOSK else SttEngineMode.AUTO
+
         MemoSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
+            themePalette = prefs[Keys.THEME_PALETTE]?.let { runCatching { AppThemePalette.valueOf(it) }.getOrNull() }
+                ?: AppThemePalette.CHATGPT_SLATE,
+            sttEngineMode = sttMode,
+            selectedTtsVoiceName = prefs[Keys.SELECTED_TTS_VOICE],
+            ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f,
             journalEnabled = prefs[Keys.JOURNAL_ENABLED] ?: true,
             saveBehavior = prefs[Keys.SAVE_BEHAVIOR]?.let { runCatching { SaveBehavior.valueOf(it) }.getOrNull() }
                 ?: SaveBehavior.ASK,
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
-            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
+            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.05f,
             eveningSummaryEnabled = prefs[Keys.EVENING_SUMMARY_ENABLED] ?: false,
             eveningSummaryHour = prefs[Keys.EVENING_SUMMARY_HOUR] ?: 20,
             eveningSummaryMinute = prefs[Keys.EVENING_SUMMARY_MINUTE] ?: 0,
@@ -101,7 +134,7 @@ class MemoPreferences(private val context: Context) {
             onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
             onlineTtsEnabled = prefs[Keys.ONLINE_TTS_ENABLED] ?: false,
             onlineSttEnabled = prefs[Keys.ONLINE_STT_ENABLED] ?: false,
-            preferVosk = prefs[Keys.PREFER_VOSK] ?: false,
+            preferVosk = preferVoskLegacy,
             handsFreeEnabled = prefs[Keys.HANDS_FREE_ENABLED] ?: false,
             semanticSearchEnabled = prefs[Keys.SEMANTIC_SEARCH_ENABLED] ?: false,
             assistantName = prefs[Keys.ASSISTANT_NAME]?.takeIf { it.isNotBlank() } ?: "Mémo",
@@ -117,6 +150,27 @@ class MemoPreferences(private val context: Context) {
         context.memoDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun setThemePalette(palette: AppThemePalette) {
+        context.memoDataStore.edit { it[Keys.THEME_PALETTE] = palette.name }
+    }
+
+    suspend fun setSttEngineMode(mode: SttEngineMode) {
+        context.memoDataStore.edit {
+            it[Keys.STT_ENGINE_MODE] = mode.name
+            it[Keys.PREFER_VOSK] = (mode == SttEngineMode.VOSK)
+        }
+    }
+
+    suspend fun setSelectedTtsVoiceName(voiceName: String?) {
+        context.memoDataStore.edit {
+            if (voiceName.isNullOrBlank()) it.remove(Keys.SELECTED_TTS_VOICE) else it[Keys.SELECTED_TTS_VOICE] = voiceName
+        }
+    }
+
+    suspend fun setTtsPitch(pitch: Float) {
+        context.memoDataStore.edit { it[Keys.TTS_PITCH] = pitch.coerceIn(0.75f, 1.35f) }
+    }
+
     suspend fun setJournalEnabled(enabled: Boolean) {
         context.memoDataStore.edit { it[Keys.JOURNAL_ENABLED] = enabled }
     }
@@ -130,7 +184,7 @@ class MemoPreferences(private val context: Context) {
     }
 
     suspend fun setTtsSpeechRate(rate: Float) {
-        context.memoDataStore.edit { it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.6f, 1.5f) }
+        context.memoDataStore.edit { it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.6f, 1.6f) }
     }
 
     suspend fun setEveningSummary(enabled: Boolean, hour: Int, minute: Int) {
@@ -174,7 +228,10 @@ class MemoPreferences(private val context: Context) {
     }
 
     suspend fun setPreferVosk(enabled: Boolean) {
-        context.memoDataStore.edit { it[Keys.PREFER_VOSK] = enabled }
+        context.memoDataStore.edit {
+            it[Keys.PREFER_VOSK] = enabled
+            it[Keys.STT_ENGINE_MODE] = if (enabled) SttEngineMode.VOSK.name else SttEngineMode.AUTO.name
+        }
     }
 
     suspend fun setHandsFreeEnabled(enabled: Boolean) {

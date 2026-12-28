@@ -21,7 +21,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            MemoTheme(themeMode = settings.themeMode) {
+            MemoTheme(
+                themeMode = settings.themeMode,
+                themePalette = settings.themePalette,
+            ) {
                 MemoApp(viewModel = viewModel)
             }
         }

@@ -158,4 +158,24 @@ class PersonalizationAndActionsTest {
         assertNotNull(workFact)
         assertEquals("Travail", workFact!!.second)
     }
+
+    @Test
+    fun sentenceBufferFlushesQuicklyAndHandlesArabic() {
+        val emitted = mutableListOf<String>()
+        val buffer = com.example.voice.SentenceStreamBuffer { emitted.add(it) }
+        buffer.append("Bonjour, je suis prêt pour t'aider rapidement, ")
+        buffer.append("et voici la suite؟ ")
+        buffer.finish()
+        assertTrue(emitted.size >= 2)
+        assertTrue(emitted.first().startsWith("Bonjour"))
+    }
+
+    @Test
+    fun diagnosticsRecordsLatencyAndErrors() {
+        com.example.domain.AppDiagnostics.clear()
+        com.example.domain.AppDiagnostics.recordLatency("ENGINE", 14L, "Express")
+        val snap = com.example.domain.AppDiagnostics.snapshot.value
+        assertEquals(14L, snap.lastLatencyMs)
+        assertTrue(snap.events.any { it.tag == "ENGINE" && it.message.contains("14 ms") })
+    }
 }

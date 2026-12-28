@@ -9,12 +9,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -56,7 +56,7 @@ private enum class MemoDestination(
     val unselectedIcon: ImageVector,
 ) {
     PARLER("parler", "Parler", "تحدث", Icons.Filled.Mic, Icons.Outlined.Mic),
-    FICHES("fiches", "Fiches", "الملاحظات", Icons.Filled.StickyNote2, Icons.Outlined.StickyNote2),
+    FICHES("fiches", "Fiches", "الملاحظات", Icons.AutoMirrored.Filled.StickyNote2, Icons.AutoMirrored.Outlined.StickyNote2),
     REGLAGES("reglages", "Réglages", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings);
 
     fun label(isArabic: Boolean): String = if (isArabic) labelAr else labelFr
@@ -79,6 +79,7 @@ fun MemoApp(viewModel: MemoViewModel) {
     val modelImportProgress by viewModel.modelImportProgress.collectAsStateWithLifecycle()
     val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val interactiveVoiceOpen by viewModel.isInteractiveVoiceOpen.collectAsStateWithLifecycle()
     val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
     val ephemeralReply by viewModel.ephemeralReply.collectAsStateWithLifecycle()
     val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
@@ -102,7 +103,11 @@ fun MemoApp(viewModel: MemoViewModel) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegroundChanged(true)
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onAppForegroundChanged(true)
+                    viewModel.voiceManager.refreshTtsVoices()
+                    viewModel.voiceManager.checkAllSttPacks()
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
                 else -> Unit
             }
@@ -126,7 +131,7 @@ fun MemoApp(viewModel: MemoViewModel) {
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !interactiveVoiceOpen) {
                     NavigationBar(windowInsets = WindowInsets.navigationBars) {
                         MemoDestination.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -159,7 +164,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail) {
+                if (useRail && !interactiveVoiceOpen) {
                     NavigationRail {
                         MemoDestination.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -205,10 +210,12 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 streamingReply = streamingReply,
                                 isGenerating = isGenerating,
                                 handsFreeEnabled = settings.handsFreeEnabled,
+                                interactiveVoiceOpen = interactiveVoiceOpen,
                                 assistantName = settings.assistantName,
                                 personalityStyle = settings.personalityStyle,
                                 fastAnswerMode = settings.fastAnswerMode,
                                 isArabic = isArabic,
+                                onSetInteractiveVoiceOpen = viewModel::setInteractiveVoiceOpen,
                                 onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
                                 onStartListening = viewModel::startVoiceInput,
@@ -216,13 +223,20 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onInterruptSpeakingAndListen = viewModel::interruptAndListen,
                                 onStopGeneration = viewModel::stopGeneration,
                                 onReplayMessage = viewModel.voiceManager::speak,
+                                onSaveMessageAsNote = viewModel::saveMessageAsQuickNote,
+                                onShowFeedback = viewModel::showFeedback,
                                 onConfirmPending = viewModel::confirmPendingAction,
                                 onCancelPending = viewModel::cancelPendingAction,
                                 onConfirmProposal = viewModel::confirmSaveProposal,
                                 onRejectProposal = viewModel::rejectSaveProposal,
-                                onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
+                                onSelectVoice = viewModel::selectTtsVoice,
+                                onPreviewVoice = viewModel::previewTtsVoice,
+                                onDownloadAndroidVoices = viewModel.voiceManager::downloadTtsVoices,
+                                onRefreshVoices = viewModel.voiceManager::refreshTtsVoices,
+                                onDownloadSttPack = viewModel.voiceManager::downloadSttPack,
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
                                 onClearVoiceError = viewModel.voiceManager::clearStatusMessage,
+                                onClearJournal = viewModel::clearJournal,
                             )
                         }
                         composable(MemoDestination.FICHES.route) {
@@ -265,6 +279,23 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 activeNoteCount = activeNoteCount,
                                 journalCount = journalEntries.size,
                                 onThemeModeChange = viewModel::setThemeMode,
+                                onThemePaletteChange = viewModel::setThemePalette,
+                                onSttEngineModeChange = viewModel::setSttEngineMode,
+                                onSelectVoice = viewModel::selectTtsVoice,
+                                onPreviewVoice = viewModel::previewTtsVoice,
+                                onDownloadAndroidVoices = viewModel.voiceManager::downloadTtsVoices,
+                                onRefreshVoices = viewModel.voiceManager::refreshTtsVoices,
+                                onDownloadSttPack = viewModel.voiceManager::downloadSttPack,
+                                onTtsPitchChange = viewModel::setTtsPitch,
+                                onStartTestStt = {
+                                    navController.navigate(MemoDestination.PARLER.route) {
+                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    viewModel.startVoiceInput()
+                                },
+                                onShowFeedback = viewModel::showFeedback,
                                 onAppLanguageChange = viewModel::setAppLanguage,
                                 onJournalEnabledChange = viewModel::setJournalEnabled,
                                 onClearJournal = viewModel::clearJournal,
