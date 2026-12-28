@@ -176,8 +176,14 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            var lastLang: String? = null
             prefs.settingsFlow.collect { s ->
                 voiceManager.updateTtsSettings(s.ttsEnabled, s.ttsSpeechRate)
+                if (lastLang != s.appLanguage) {
+                    lastLang = s.appLanguage
+                    voiceManager.setLanguage(s.appLanguage)
+                    voskManager.setLanguage(s.appLanguage)
+                }
             }
         }
     }
@@ -240,11 +246,16 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             viewModelScope.launch {
-                val res = OnlineAiClient.transcribeAudio(onlineProviders.value, recorded)
+                val lang = settings.value.appLanguage
+                val res = OnlineAiClient.transcribeAudio(onlineProviders.value, recorded, lang)
                 if (res.isSuccess) {
                     submitUserMessage(res.getOrThrow().first)
                 } else {
-                    _feedbackMessage.value = "STT en ligne indisponible — retour à la dictée locale."
+                    _feedbackMessage.value = if (lang == "ar") {
+                        "التحويل الصوتي عبر الإنترنت غير متاح — العودة للإملاء المحلي."
+                    } else {
+                        "STT en ligne indisponible — retour à la dictée locale."
+                    }
                     voiceManager.startListening()
                 }
             }
@@ -361,7 +372,8 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val reply = engine.handleInput(text, currentPending, currentSettings.assistantName)
+            val isAr = currentSettings.appLanguage.lowercase().startsWith("ar")
+            val reply = engine.handleInput(text, currentPending, currentSettings.assistantName, currentSettings.appLanguage)
 
             // 2b. Auto-detect personal preferences & facts for adaptive memory over time
             LearnedFactDetector.detect(text)?.let { (fact, category) ->
@@ -370,7 +382,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
             // 2c. Fast device actions: Open application
             if (reply.appToLaunch != null) {
-                val (opened, launchFeedback) = DeviceActionHelper.openAppByName(app, reply.appToLaunch)
+                val (_, launchFeedback) = DeviceActionHelper.openAppByName(app, reply.appToLaunch, isAr)
                 if (currentSettings.journalEnabled) {
                     repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
                 }
@@ -381,7 +393,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
             // 2d. Fast device actions: Web search
             if (reply.webSearchQuery != null) {
-                val (launched, searchFeedback) = DeviceActionHelper.performWebSearch(app, reply.webSearchQuery)
+                val (_, searchFeedback) = DeviceActionHelper.performWebSearch(app, reply.webSearchQuery, isAr)
                 if (currentSettings.journalEnabled) {
                     repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
                 }
@@ -390,14 +402,18 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // 2e. Continuation handling ("continue", "poursuis", "développe", etc.)
+            // 2e. Continuation handling ("continue", "أكمل", etc.)
             val effectivePrompt = if (reply.isContinuation) {
                 val lastReply = shortConversationCache.lastOrNull()?.second
                     ?: repo.getAllJournalSync().lastOrNull { it.speaker == "MEMO" }?.text
                 if (lastReply != null) {
-                    "Poursuis et développe naturellement ton propos précédent (« ${lastReply.take(280)} ») sans répéter ce que tu as déjà dit."
+                    if (isAr) {
+                        "أكمل وطور كلامك السابق بشكل طبيعي (« ${lastReply.take(280)} ») دون تكرار ما قلته."
+                    } else {
+                        "Poursuis et développe naturellement ton propos précédent (« ${lastReply.take(280)} ») sans répéter ce que tu as déjà dit."
+                    }
                 } else {
-                    "Que souhaites-tu que je poursuive ?"
+                    if (isAr) "ما الذي تريد أن أتابع فيه؟" else "Que souhaites-tu que je poursuive ?"
                 }
             } else {
                 text
@@ -566,6 +582,25 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildSystemInstruction(s: MemoSettings): String {
+        val isAr = s.appLanguage.lowercase().startsWith("ar")
+        if (isAr) {
+            val speedRule = if (s.fastAnswerMode) {
+                "قاعدة السرعة القصوى: أجب باختصار شديد وبشكل مباشر في جملة أو جملتين قصيرتين كحد أقصى."
+            } else {
+                "أجب باللغة العربية بأسلوب قصير وواضح وطبيعي (جملتين إلى ثلاث جمل كحد أقصى)."
+            }
+            val customRule = if (s.customPersonalityInstructions.isNotBlank()) {
+                "تعليمات سلوكية ونفسية خاصة: ${s.customPersonalityInstructions}\n"
+            } else ""
+            return """
+                أنت ${s.assistantName}، رفيق صوتي شخصي مستقل يتحدث بلطف مع المستخدم.
+                الشخصية: ${s.personalityStyle}.
+                الأسلوب النفسي: ${s.psychologyTone}.
+                $customRule$speedRule
+                لا تخترع أبداً حقائق شخصية. إذا لم توجد المعلومة في الملاحظات أو الذاكرة المتعلّمة، أجب بدقة: « لم أسجل شيئاً عن هذا الموضوع. »
+                عندما تذكّر بمعلومة من ملاحظة، اذكر تاريخها.
+            """.trimIndent()
+        }
         val speedRule = if (s.fastAnswerMode) {
             "RÈGLE DE RAPIDITÉ ABSOLUE : Réponds de façon ultra-concise, directe et percutante en 1 à 2 phrases courtes maximum."
         } else {
@@ -1122,30 +1157,33 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadVoskModel() {
         viewModelScope.launch {
-            val res = voskManager.downloadFrenchModel()
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            val res = voskManager.downloadModel()
             _feedbackMessage.value = if (res.isSuccess) {
-                "Modèle Vosk français prêt hors ligne."
+                if (isAr) "نموذج Vosk العربي جاهز دون إنترنت." else "Modèle Vosk français prêt hors ligne."
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Échec du téléchargement Vosk."
+                res.exceptionOrNull()?.localizedMessage ?: (if (isAr) "فشل تحميل Vosk." else "Échec du téléchargement Vosk.")
             }
         }
     }
 
     fun importVoskZip(uri: Uri) {
         viewModelScope.launch {
+            val isAr = settings.value.appLanguage.startsWith("ar")
             val res = voskManager.importModelZip(uri)
             _feedbackMessage.value = if (res.isSuccess) {
-                "Modèle Vosk français importé."
+                if (isAr) "تم استيراد نموذج Vosk العربي." else "Modèle Vosk français importé."
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Archive Vosk invalide."
+                res.exceptionOrNull()?.localizedMessage ?: (if (isAr) "أرشيف Vosk غير صالح." else "Archive Vosk invalide.")
             }
         }
     }
 
     fun deleteVoskModel() {
+        val isAr = settings.value.appLanguage.startsWith("ar")
         voskManager.deleteModel()
         viewModelScope.launch { prefs.setPreferVosk(false) }
-        _feedbackMessage.value = "Modèle Vosk supprimé."
+        _feedbackMessage.value = if (isAr) "تم حذف نموذج Vosk." else "Modèle Vosk supprimé."
     }
 
     // Personalization, Psychology & Adaptive Learning
@@ -1168,7 +1206,26 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     fun setFastAnswerMode(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setFastAnswerMode(enabled)
-            _feedbackMessage.value = if (enabled) "Mode ultra-rapide activé (1 à 2 phrases max)." else "Mode standard activé."
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) {
+                if (enabled) "تم تفعيل وضع الإجابات السريعة." else "تم تفعيل الوضع العادي."
+            } else {
+                if (enabled) "Mode ultra-rapide activé (1 à 2 phrases max)." else "Mode standard activé."
+            }
+        }
+    }
+
+    fun setAppLanguage(lang: String) {
+        val clean = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        viewModelScope.launch {
+            prefs.setAppLanguage(clean)
+            voiceManager.setLanguage(clean)
+            voskManager.setLanguage(clean)
+            _feedbackMessage.value = if (clean == "ar") {
+                "تم تغيير اللغة إلى العربية."
+            } else {
+                "Langue changée en français."
+            }
         }
     }
 

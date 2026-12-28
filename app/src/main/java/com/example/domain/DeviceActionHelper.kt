@@ -38,18 +38,28 @@ object DeviceActionHelper {
         "كاميرا" to listOf("camera", "photo"),
         "الصور" to listOf("photos", "gallery", "galerie"),
         "الساعة" to listOf("clock", "alarm", "horloge"),
+        "الآلة الحاسبة" to listOf("calculator", "calc"),
+        "الحاسبة" to listOf("calculator", "calc"),
         "الرسائل" to listOf("messaging", "message", "sms"),
+        "الهاتف" to listOf("dialer", "phone", "telephone"),
         "جهات الاتصال" to listOf("contacts"),
         "الإعدادات" to listOf("settings", "parametres"),
+        "اعدادات" to listOf("settings", "parametres"),
         "يوتيوب" to listOf("youtube"),
+        "واتساب" to listOf("whatsapp"),
+        "كروم" to listOf("chrome", "browser"),
+        "المتصفح" to listOf("chrome", "browser", "firefox"),
         "خرائط" to listOf("maps", "plans"),
+        "الخرائط" to listOf("maps", "plans"),
+        "البريد" to listOf("gmail", "mail", "email"),
+        "جيميل" to listOf("gmail", "mail"),
     )
 
-    fun openAppByName(context: Context, rawQuery: String): Pair<Boolean, String> {
+    fun openAppByName(context: Context, rawQuery: String, isArabic: Boolean = false): Pair<Boolean, String> {
         val query = rawQuery.trim().lowercase()
         val normQuery = FrenchDateParser.normalize(query)
         if (normQuery.isBlank()) {
-            return false to "Précise quelle application tu souhaites ouvrir."
+            return false to (if (isArabic) "حدد اسم التطبيق الذي تريد فتحه." else "Précise quelle application tu souhaites ouvrir.")
         }
 
         val pm = context.packageManager
@@ -62,7 +72,7 @@ object DeviceActionHelper {
         }.getOrNull().orEmpty()
 
         if (resolveInfos.isEmpty()) {
-            return false to "Impossible d'accéder aux applications de l'appareil."
+            return false to (if (isArabic) "تعذر الوصول إلى تطبيقات الجهاز." else "Impossible d'accéder aux applications de l'appareil.")
         }
 
         // 1. Direct label match
@@ -75,14 +85,14 @@ object DeviceActionHelper {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
-                    return true to "J’ouvre $label."
+                    return true to (if (isArabic) "أفتح $label." else "J’ouvre $label.")
                 }
             }
         }
 
         // 2. Alias match for standard apps
         val aliases = COMMON_APP_ALIASES[normQuery]
-            ?: COMMON_APP_ALIASES.entries.firstOrNull { normQuery.contains(it.key) }?.value
+            ?: COMMON_APP_ALIASES.entries.firstOrNull { normQuery.contains(it.key) || query.contains(it.key) }?.value
             ?: emptyList()
 
         if (aliases.isNotEmpty()) {
@@ -95,19 +105,19 @@ object DeviceActionHelper {
                     if (launch != null) {
                         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(launch)
-                        return true to "J’ouvre $label."
+                        return true to (if (isArabic) "أفتح $label." else "J’ouvre $label.")
                     }
                 }
             }
         }
 
-        return false to "Je n’ai pas trouvé l’application « $rawQuery » sur ton téléphone."
+        return false to (if (isArabic) "لم أجد التطبيق « $rawQuery » على هاتفك." else "Je n’ai pas trouvé l’application « $rawQuery » sur ton téléphone.")
     }
 
-    fun performWebSearch(context: Context, rawQuery: String): Pair<Boolean, String> {
+    fun performWebSearch(context: Context, rawQuery: String, isArabic: Boolean = false): Pair<Boolean, String> {
         val query = rawQuery.trim()
         if (query.isBlank()) {
-            return false to "Précise ta recherche."
+            return false to (if (isArabic) "حدد عبارة البحث." else "Précise ta recherche.")
         }
 
         return try {
@@ -117,17 +127,17 @@ object DeviceActionHelper {
             }
             if (intent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(intent)
-                true to "Je lance la recherche pour « $query »."
+                true to (if (isArabic) "جاري البحث عن « $query »." else "Je lance la recherche pour « $query ».")
             } else {
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(fallback)
-                true to "Je lance la recherche pour « $query »."
+                true to (if (isArabic) "جاري البحث عن « $query »." else "Je lance la recherche pour « $query ».")
             }
         } catch (e: Exception) {
-            false to "Impossible d’ouvrir le navigateur : ${e.localizedMessage ?: "erreur"}"
+            false to (if (isArabic) "تعذر فتح المتصفح: ${e.localizedMessage ?: "خطأ"}" else "Impossible d’ouvrir le navigateur : ${e.localizedMessage ?: "erreur"}")
         }
     }
 }

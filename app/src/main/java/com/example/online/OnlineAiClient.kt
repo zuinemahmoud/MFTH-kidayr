@@ -220,14 +220,15 @@ object OnlineAiClient {
     suspend fun transcribeAudio(
         providers: List<OnlineProviderConfig>,
         audioFile: File,
+        language: String = "fr",
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         val candidates = providers.filter {
             it.enabled && it.apiKey.isNotBlank() && it.sttModelName.isNotBlank()
         }
         for (provider in candidates) {
             val res = when (provider.type) {
-                ProviderType.OPENAI_COMPATIBLE -> transcribeOpenAi(provider, audioFile)
-                ProviderType.GEMINI -> transcribeGemini(provider, audioFile)
+                ProviderType.OPENAI_COMPATIBLE -> transcribeOpenAi(provider, audioFile, language)
+                ProviderType.GEMINI -> transcribeGemini(provider, audioFile, language)
             }
             if (res.isSuccess) {
                 val txt = res.getOrThrow().trim()
@@ -237,7 +238,8 @@ object OnlineAiClient {
         Result.failure(IllegalStateException("Transcription en ligne indisponible"))
     }
 
-    private fun transcribeOpenAi(provider: OnlineProviderConfig, audioFile: File): Result<String> {
+    private fun transcribeOpenAi(provider: OnlineProviderConfig, audioFile: File, language: String): Result<String> {
+        val langCode = if (language.lowercase().startsWith("ar")) "ar" else "fr"
         val base = provider.baseUrl.trim().trimEnd('/')
         val endpoint = "$base/audio/transcriptions"
         val boundary = "----MemoBoundary${System.currentTimeMillis()}"
@@ -256,7 +258,7 @@ object OnlineAiClient {
                 out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
                 out.writeBytes("${provider.sttModelName.trim()}\r\n")
                 out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\nfr\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n$langCode\r\n")
                 out.writeBytes("--$boundary\r\n")
                 out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\n")
                 out.writeBytes("Content-Type: audio/mp4\r\n\r\n")
@@ -276,7 +278,13 @@ object OnlineAiClient {
         }
     }
 
-    private fun transcribeGemini(provider: OnlineProviderConfig, audioFile: File): Result<String> {
+    private fun transcribeGemini(provider: OnlineProviderConfig, audioFile: File, language: String): Result<String> {
+        val isAr = language.lowercase().startsWith("ar")
+        val promptText = if (isAr) {
+            "فرّغ هذا التسجيل الصوتي بدقة باللغة العربية بدون أي تعليق إضافي."
+        } else {
+            "Transcris exactement cet audio en français, sans commentaire."
+        }
         val base = provider.baseUrl.trim().ifEmpty { "https://generativelanguage.googleapis.com/v1beta" }.trimEnd('/')
         val model = provider.sttModelName.trim().removePrefix("models/")
         val endpoint = "$base/models/$model:generateContent"
@@ -289,7 +297,7 @@ object OnlineAiClient {
                     JSONObject().put(
                         "parts",
                         JSONArray()
-                            .put(JSONObject().put("text", "Transcris exactement cet audio en français, sans commentaire."))
+                            .put(JSONObject().put("text", promptText))
                             .put(
                                 JSONObject().put(
                                     "inline_data",

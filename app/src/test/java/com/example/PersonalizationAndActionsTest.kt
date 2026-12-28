@@ -120,4 +120,42 @@ class PersonalizationAndActionsTest {
         assertNotNull(workFact)
         assertEquals("Travail", workFact!!.second)
     }
+
+    @Test
+    fun detectsArabicCommandsAndInstantReplies() = runBlocking {
+        val openReply = engine.handleInput("افتح الكاميرا", null, "ميمو", "ar")
+        assertTrue(openReply.handledByRule)
+        assertEquals("الكاميرا", openReply.appToLaunch)
+
+        val searchReply = engine.handleInput("ابحث في جوجل عن طقس الغد", null, "ميمو", "ar")
+        assertTrue(searchReply.handledByRule)
+        assertEquals("طقس الغد", searchReply.webSearchQuery)
+
+        val contReply = engine.handleInput("أكمل", null, "ميمو", "ar")
+        assertTrue(contReply.isContinuation)
+
+        val timeReply = engine.handleInput("كم الساعة؟", null, "ميمو", "ar")
+        assertTrue(timeReply.handledByRule)
+        assertTrue(timeReply.text.contains("الساعة الآن"))
+
+        val greetReply = engine.handleInput("مرحباً", null, "نور", "ar")
+        assertTrue(greetReply.handledByRule)
+        assertTrue(greetReply.text.contains("نور"))
+
+        val noteReply = engine.handleInput("سجل شراء الخبز", null, "ميمو", "ar")
+        assertTrue(noteReply.handledByRule)
+        assertTrue(noteReply.text.contains("تم التسجيل"))
+    }
+
+    @Test
+    fun learnsArabicPersonalFacts() {
+        val nameFact = LearnedFactDetector.detect("اسمي كريم")
+        assertNotNull(nameFact)
+        assertEquals("Identité", nameFact!!.second)
+        assertTrue(nameFact.first.contains("كريم"))
+
+        val workFact = LearnedFactDetector.detect("أنا مبرمج")
+        assertNotNull(workFact)
+        assertEquals("Travail", workFact!!.second)
+    }
 }

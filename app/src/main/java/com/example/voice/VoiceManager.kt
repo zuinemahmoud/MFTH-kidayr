@@ -258,7 +258,12 @@ class VoiceManager(
 
     private fun initTts(lang: String = currentLang) {
         val langCode = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
-        val targetLocale = if (langCode == "ar") Locale("ar") else Locale.FRANCE
+        val isAr = langCode == "ar"
+        val targetLocale = if (isAr) Locale.forLanguageTag("ar") else Locale.FRANCE
+        runCatching {
+            textToSpeech?.stop()
+            textToSpeech?.shutdown()
+        }
         textToSpeech = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val tts = textToSpeech ?: return@TextToSpeech
@@ -267,7 +272,7 @@ class VoiceManager(
                 val offlineVoice = voices
                     .filter { it.locale.language.equals(langCode, ignoreCase = true) && !it.isNetworkConnectionRequired }
                     .sortedWith(
-                        compareByDescending<Voice> { it.locale.country.equals(if (langCode == "ar") "SA" else "FR", ignoreCase = true) }
+                        compareByDescending<Voice> { it.locale.country.equals(if (isAr) "SA" else "FR", ignoreCase = true) }
                             .thenByDescending { it.quality }
                     )
                     .firstOrNull()
@@ -278,7 +283,7 @@ class VoiceManager(
                         it.copy(
                             ttsReady = true,
                             offlineTtsAvailable = true,
-                            activeVoiceName = "${offlineVoice.locale.displayName} (hors ligne)",
+                            activeVoiceName = if (isAr) "${offlineVoice.locale.displayName} (دون إنترنت)" else "${offlineVoice.locale.displayName} (hors ligne)",
                         )
                     }
                 } else {
@@ -288,7 +293,11 @@ class VoiceManager(
                         it.copy(
                             ttsReady = ok,
                             offlineTtsAvailable = false,
-                            activeVoiceName = if (ok) "Voix ${if (langCode == "ar") "arabe" else "française"} système" else "Aucune voix hors ligne",
+                            activeVoiceName = if (ok) {
+                                if (isAr) "صوت عربي للنظام" else "Voix française système"
+                            } else {
+                                if (isAr) "لا يوجد صوت عربي دون إنترنت" else "Aucune voix hors ligne"
+                            },
                         )
                     }
                 }
@@ -327,7 +336,7 @@ class VoiceManager(
                     it.copy(
                         ttsReady = false,
                         offlineTtsAvailable = false,
-                        activeVoiceName = "Synthèse vocale indisponible",
+                        activeVoiceName = if (isAr) "تحويل النص إلى كلام غير متاح" else "Synthèse vocale indisponible",
                     )
                 }
             }
@@ -337,11 +346,17 @@ class VoiceManager(
     fun startListening() {
         // Rule: Microphone muted while app speaks; tapping interrupts TTS and begins listening.
         stopSpeaking()
+        val isAr = currentLang == "ar"
+        val localeStr = if (isAr) "ar-SA" else "fr-FR"
 
         if (!_uiState.value.onDeviceSttAvailable) {
             _uiState.update {
                 it.copy(
-                    statusMessage = "La dictée hors ligne Android n’est pas installée sur cet appareil. Utilise le clavier ci-dessous."
+                    statusMessage = if (isAr) {
+                        "التعرف على الصوت دون إنترنت غير مثبت على هذا الجهاز. استخدم لوحة المفاتيح أدناه."
+                    } else {
+                        "La dictée hors ligne Android n’est pas installée sur cet appareil. Utilise le clavier ci-dessous."
+                    }
                 )
             }
             return
@@ -369,14 +384,26 @@ class VoiceManager(
                 }
 
                 override fun onError(error: Int) {
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Je n’ai pas bien compris, essaie de répéter."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aucune voix détectée."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Autorisation micro manquante."
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                        -> "Pack hors ligne français manquant. Installe-le dans les réglages."
-                        else -> "Erreur de dictée hors ligne (code $error)."
+                    val msg = if (isAr) {
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "لم أفهم جيداً، حاول التكرار."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "لم يتم اكتشاف أي صوت."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "إذن الميكروفون مفقود."
+                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                            -> "حزمة اللغة العربية دون إنترنت غير مثبتة. ثبّتها من الإعدادات."
+                            else -> "خطأ في الإملاء دون إنترنت (الرمز $error)."
+                        }
+                    } else {
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Je n’ai pas bien compris, essaie de répéter."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aucune voix détectée."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Autorisation micro manquante."
+                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                            -> "Pack hors ligne français manquant. Installe-le dans les réglages."
+                            else -> "Erreur de dictée hors ligne (code $error)."
+                        }
                     }
                     _uiState.update { it.copy(isListening = false, partialTranscript = "", rmsDb = 0f, statusMessage = msg) }
                 }
@@ -406,7 +433,7 @@ class VoiceManager(
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             }
@@ -416,7 +443,11 @@ class VoiceManager(
             _uiState.update {
                 it.copy(
                     isListening = false,
-                    statusMessage = "Impossible de démarrer le micro : ${e.localizedMessage}",
+                    statusMessage = if (isAr) {
+                        "تعذر تشغيل الميكروفون: ${e.localizedMessage}"
+                    } else {
+                        "Impossible de démarrer le micro : ${e.localizedMessage}"
+                    },
                 )
             }
         }

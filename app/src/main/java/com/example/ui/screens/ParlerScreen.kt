@@ -100,6 +100,7 @@ fun ParlerScreen(
     assistantName: String = "Mémo",
     personalityStyle: String = "Chaleureux & concis",
     fastAnswerMode: Boolean = true,
+    isArabic: Boolean = false,
     onToggleHandsFree: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
     onStartListening: () -> Unit,
@@ -156,20 +157,30 @@ fun ParlerScreen(
                 Text(
                     text = when (llmState) {
                         is LlmEngineState.Ready -> "$personalityStyle • ${llmState.modelName}"
-                        is LlmEngineState.Loading -> "Chargement : ${llmState.modelName}…"
-                        is LlmEngineState.ReleasedLowMemory -> "Modèle libéré (mémoire faible)"
-                        else -> "$personalityStyle • ${if (fastAnswerMode) "Réponses express" else "Compagnon vocal"}"
+                        is LlmEngineState.Loading -> if (isArabic) "جاري تحميل: ${llmState.modelName}…" else "Chargement : ${llmState.modelName}…"
+                        is LlmEngineState.ReleasedLowMemory -> if (isArabic) "تم تحرير النموذج (ذاكرة منخفضة)" else "Modèle libéré (mémoire faible)"
+                        else -> "$personalityStyle • ${
+                            if (isArabic) {
+                                if (fastAnswerMode) "إجابات سريعة" else "رفيق صوتي"
+                            } else {
+                                if (fastAnswerMode) "Réponses express" else "Compagnon vocal"
+                            }
+                        }"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             LocalStatusBadge(
-                label = if (llmState is LlmEngineState.Ready) "Local • IA" else "Local"
+                label = if (isArabic) {
+                    if (llmState is LlmEngineState.Ready) "محلي • ذكاء" else "محلي"
+                } else {
+                    if (llmState is LlmEngineState.Ready) "Local • IA" else "Local"
+                }
             )
         }
 
-        // Honest offline French speech pack banner (only when missing/unavailable)
+        // Honest offline speech pack banner (only when missing/unavailable)
         AnimatedVisibility(
             visible = voiceState.frenchPackStatus == OfflinePackStatus.MISSING_CAN_DOWNLOAD ||
                 voiceState.frenchPackStatus == OfflinePackStatus.UNAVAILABLE_ON_DEVICE ||
@@ -198,16 +209,24 @@ fun ParlerScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = when (voiceState.frenchPackStatus) {
-                                OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack vocal français hors ligne manquant"
-                                OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français…"
-                                else -> "Dictée hors ligne indisponible"
+                            text = if (isArabic) {
+                                when (voiceState.frenchPackStatus) {
+                                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "حزمة الصوت العربي دون إنترنت غير مثبتة"
+                                    OfflinePackStatus.DOWNLOADING -> "جاري تحميل الحزمة العربية…"
+                                    else -> "الإملاء دون إنترنت غير متاح"
+                                }
+                            } else {
+                                when (voiceState.frenchPackStatus) {
+                                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack vocal français hors ligne manquant"
+                                    OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français…"
+                                    else -> "Dictée hors ligne indisponible"
+                                }
                             },
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Text(
                             text = voiceState.statusMessage
-                                ?: "Utilise le clavier ou installe le pack français Android.",
+                                ?: if (isArabic) "استخدم لوحة المفاتيح أو ثبّت حزمة اللغة." else "Utilise le clavier ou installe le pack vocal Android.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -216,11 +235,11 @@ fun ParlerScreen(
                             onClick = onDownloadFrenchPack,
                             modifier = Modifier.testTag("download_fr_pack_button"),
                         ) {
-                            Text("Installer")
+                            Text(if (isArabic) "تثبيت" else "Installer")
                         }
                     } else if (voiceState.frenchPackStatus == OfflinePackStatus.UNAVAILABLE_ON_DEVICE) {
                         OutlinedButton(onClick = onOpenVoiceSettings) {
-                            Text("Réglages")
+                            Text(if (isArabic) "الإعدادات" else "Réglages")
                         }
                     }
                 }
@@ -273,13 +292,13 @@ fun ParlerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Dis-moi ce que tu veux retenir",
+                        text = if (isArabic) "قل لي ما تريد أن أتذكره" else "Dis-moi ce que tu veux retenir",
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Tout reste sur ton téléphone, même en mode avion.",
+                        text = if (isArabic) "كل شيء يبقى على هاتفك، حتى في وضع الطيران." else "Tout reste sur ton téléphone, même en mode avion.",
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -289,14 +308,25 @@ fun ParlerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val suggestions = listOf(
-                            "Ouvre l'appareil photo",
-                            "Cherche sur le web le train pour Paris",
-                            "Quelle heure est-il ?",
-                            "Note ça : acheter du pain",
-                            "Rappelle-moi demain à 10h",
-                            "Mes rappels",
-                        )
+                        val suggestions = if (isArabic) {
+                            listOf(
+                                "افتح الكاميرا",
+                                "ابحث في جوجل عن طقس الغد",
+                                "كم الساعة؟",
+                                "سجل شراء الخبز",
+                                "ملاحظاتي",
+                                "مرحباً",
+                            )
+                        } else {
+                            listOf(
+                                "Ouvre l'appareil photo",
+                                "Cherche sur le web le train pour Paris",
+                                "Quelle heure est-il ?",
+                                "Note ça : acheter du pain",
+                                "Rappelle-moi demain à 10h",
+                                "Mes rappels",
+                            )
+                        }
                         suggestions.forEach { sample ->
                             AssistChip(
                                 onClick = { onSendText(sample) },
@@ -518,12 +548,22 @@ fun ParlerScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = when {
-                        isGenerating -> "Réponse en cours… appuie pour arrêter"
-                        voiceState.isSpeaking -> "Je parle… appuie pour m’interrompre"
-                        voiceState.isListening -> "Je t’écoute… appuie pour arrêter"
-                        handsFreeEnabled -> "Mains libres actif (micro coupé quand je parle)"
-                        else -> "Appuie pour parler"
+                    text = if (isArabic) {
+                        when {
+                            isGenerating -> "جاري الرد… اضغط للإيقاف"
+                            voiceState.isSpeaking -> "أتحدث… اضغط للمقاطعة"
+                            voiceState.isListening -> "أستمع إليك… اضغط للإيقاف"
+                            handsFreeEnabled -> "وضع التحدث الحر نشط"
+                            else -> "اضغط للتحدث"
+                        }
+                    } else {
+                        when {
+                            isGenerating -> "Réponse en cours… appuie pour arrêter"
+                            voiceState.isSpeaking -> "Je parle… appuie pour m’interrompre"
+                            voiceState.isListening -> "Je t’écoute… appuie pour arrêter"
+                            handsFreeEnabled -> "Mains libres actif (micro coupé quand je parle)"
+                            else -> "Appuie pour parler"
+                        }
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (voiceState.isListening || voiceState.isSpeaking || isGenerating) {
@@ -559,7 +599,15 @@ fun ParlerScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     },
-                    label = { Text(if (handsFreeEnabled) "Mains libres activé" else "Mains libres") },
+                    label = {
+                        Text(
+                            if (isArabic) {
+                                if (handsFreeEnabled) "التحدث الحر مفعل" else "التحدث الحر"
+                            } else {
+                                if (handsFreeEnabled) "Mains libres activé" else "Mains libres"
+                            }
+                        )
+                    },
                     modifier = Modifier.testTag("hands_free_chip"),
                 )
 
@@ -574,7 +622,11 @@ fun ParlerScreen(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Écrire un mémo ou une commande…") },
+                        placeholder = {
+                            Text(
+                                if (isArabic) "اكتب ملاحظة أو أمراً…" else "Écrire un mémo ou une commande…"
+                            )
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
@@ -90,6 +91,7 @@ fun ReglagesScreen(
     activeNoteCount: Int,
     journalCount: Int,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onAppLanguageChange: (String) -> Unit,
     onJournalEnabledChange: (Boolean) -> Unit,
     onClearJournal: () -> Unit,
     onSaveBehaviorChange: (SaveBehavior) -> Unit,
@@ -172,6 +174,8 @@ fun ReglagesScreen(
         }
     }
 
+    val isArabic = settings.appLanguage.lowercase().startsWith("ar")
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -181,16 +185,55 @@ fun ReglagesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(modifier = Modifier.padding(horizontal = 4.dp)) {
-            Text(text = "Réglages", style = MaterialTheme.typography.headlineLarge)
             Text(
-                text = "Tout fonctionne hors ligne · $activeNoteCount fiche(s) · $journalCount échange(s)",
+                text = if (isArabic) "الإعدادات" else "Réglages",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            Text(
+                text = if (isArabic) {
+                    "يعمل بالكامل دون إنترنت · $activeNoteCount ملاحظة · $journalCount رسالة"
+                } else {
+                    "Tout fonctionne hors ligne · $activeNoteCount fiche(s) · $journalCount échange(s)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // 0. Langue / اللغة
+        SettingsSectionCard(
+            title = if (isArabic) "اللغة / Langue" else "Langue / اللغة",
+            icon = Icons.Filled.Language,
+        ) {
+            val languages = listOf("fr" to "Français", "ar" to "العربية")
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                languages.forEachIndexed { index, (code, label) ->
+                    SegmentedButton(
+                        selected = (code == "ar") == isArabic,
+                        onClick = { onAppLanguageChange(code) },
+                        shape = SegmentedButtonDefaults.itemShape(index, languages.size),
+                        modifier = Modifier.testTag("lang_chip_$code"),
+                    ) {
+                        Text(label)
+                    }
+                }
+            }
+            Text(
+                text = if (isArabic) {
+                    "تغيير اللغة يحدّث الواجهة (من اليمين لليسار)، الأوامر، التعرف الصوتي ونموذج Vosk."
+                } else {
+                    "Adapte l’interface (RTL en arabe), les commandes, la voix Android et Vosk."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         // 1. Apparence
-        SettingsSectionCard(title = "Apparence", icon = Icons.Filled.Palette) {
+        SettingsSectionCard(
+            title = if (isArabic) "المظهر" else "Apparence",
+            icon = Icons.Filled.Palette,
+        ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { index, mode ->
                     SegmentedButton(
@@ -198,7 +241,17 @@ fun ReglagesScreen(
                         onClick = { onThemeModeChange(mode) },
                         shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
                     ) {
-                        Text(mode.labelFr)
+                        Text(
+                            if (isArabic) {
+                                when (mode) {
+                                    ThemeMode.SYSTEM -> "النظام"
+                                    ThemeMode.LIGHT -> "فاتح"
+                                    ThemeMode.DARK -> "داكن"
+                                }
+                            } else {
+                                mode.labelFr
+                            }
+                        )
                     }
                 }
             }
@@ -211,6 +264,7 @@ fun ReglagesScreen(
             psychologyTone = settings.psychologyTone,
             customInstructions = settings.customPersonalityInstructions,
             fastAnswerMode = settings.fastAnswerMode,
+            isArabic = isArabic,
             onAssistantNameChange = onAssistantNameChange,
             onPersonalityStyleChange = onPersonalityStyleChange,
             onPsychologyToneChange = onPsychologyToneChange,
@@ -228,16 +282,33 @@ fun ReglagesScreen(
         )
 
         // 2. Voix hors ligne (STT + TTS)
-        SettingsSectionCard(title = "Voix hors ligne", icon = Icons.Filled.Mic) {
-            val sttLabel = when (voiceState.frenchPackStatus) {
-                OfflinePackStatus.READY -> "Pack français hors ligne installé"
-                OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack français hors ligne manquant"
-                OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français…"
-                OfflinePackStatus.UNAVAILABLE_ON_DEVICE -> "Dictée hors ligne indisponible sur cet appareil"
-                OfflinePackStatus.UNKNOWN_LEGACY_API -> "Vérification système requise (Android 12)"
-                OfflinePackStatus.CHECKING -> "Vérification en cours…"
+        SettingsSectionCard(
+            title = if (isArabic) "الصوت دون إنترنت" else "Voix hors ligne",
+            icon = Icons.Filled.Mic,
+        ) {
+            val sttLabel = if (isArabic) {
+                when (voiceState.frenchPackStatus) {
+                    OfflinePackStatus.READY -> "حزمة اللغة العربية دون إنترنت مثبتة"
+                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "حزمة اللغة العربية دون إنترنت غير مثبتة"
+                    OfflinePackStatus.DOWNLOADING -> "جاري تحميل الحزمة العربية…"
+                    OfflinePackStatus.UNAVAILABLE_ON_DEVICE -> "الإملاء دون إنترنت غير متاح على هذا الجهاز"
+                    OfflinePackStatus.UNKNOWN_LEGACY_API -> "يرجى التحقق من إعدادات النظام"
+                    OfflinePackStatus.CHECKING -> "جاري الفحص…"
+                }
+            } else {
+                when (voiceState.frenchPackStatus) {
+                    OfflinePackStatus.READY -> "Pack français hors ligne installé"
+                    OfflinePackStatus.MISSING_CAN_DOWNLOAD -> "Pack français hors ligne manquant"
+                    OfflinePackStatus.DOWNLOADING -> "Téléchargement du pack français…"
+                    OfflinePackStatus.UNAVAILABLE_ON_DEVICE -> "Dictée hors ligne indisponible sur cet appareil"
+                    OfflinePackStatus.UNKNOWN_LEGACY_API -> "Vérification système requise (Android 12)"
+                    OfflinePackStatus.CHECKING -> "Vérification en cours…"
+                }
             }
-            Text("Reconnaissance vocale (Android)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (isArabic) "التعرف على الكلام (Android)" else "Reconnaissance vocale (Android)",
+                style = MaterialTheme.typography.titleSmall,
+            )
             Text(
                 text = sttLabel,
                 style = MaterialTheme.typography.bodySmall,
@@ -252,15 +323,15 @@ fun ReglagesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(onClick = onCheckStt, modifier = Modifier.weight(1f)) {
-                    Text("Vérifier")
+                    Text(if (isArabic) "فحص" else "Vérifier")
                 }
                 if (voiceState.frenchPackStatus == OfflinePackStatus.MISSING_CAN_DOWNLOAD) {
                     Button(onClick = onDownloadFrenchPack, modifier = Modifier.weight(1f)) {
-                        Text("Télécharger")
+                        Text(if (isArabic) "تحميل" else "Télécharger")
                     }
                 } else {
                     OutlinedButton(onClick = onOpenVoiceSettings, modifier = Modifier.weight(1f)) {
-                        Text("Paramètres")
+                        Text(if (isArabic) "الإعدادات" else "Paramètres")
                     }
                 }
             }
@@ -314,10 +385,11 @@ fun ReglagesScreen(
             }
         }
 
-        // 2a. Dictée de secours Vosk (français hors ligne — Étape 5)
+        // 2a. Dictée de secours Vosk (français / arabe hors ligne)
         VoskSettingsCard(
             voskState = voskState,
             preferVosk = settings.preferVosk,
+            isArabic = isArabic,
             onPreferVoskChange = onPreferVoskChange,
             onDownloadVosk = onDownloadVosk,
             onImportVoskZip = onImportVoskZip,

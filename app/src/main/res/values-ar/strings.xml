@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ميمو</string>
+    <string name="nav_speak">تحدث</string>
+    <string name="nav_notes">الملاحظات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="local_badge">محلي</string>
+    <string name="speak_hint">اكتب ملاحظة أو أمراً…</string>
+    <string name="voice_tap_to_speak">اضغط للتحدث</string>
+    <string name="voice_listening">أستمع إليك…</string>
+    <string name="voice_speaking">أتحدث… اضغط للمقاطعة</string>
+    <string name="voice_no_offline_pack">التعرف الصوتي العربي دون إنترنت غير متاح على هذا الجهاز.</string>
+    <string name="notes_search_placeholder">ابحث في ملاحظاتك…</string>
+    <string name="notes_empty_title">لا توجد ملاحظات بعد</string>
+    <string name="notes_empty_subtitle">قل « سجل… » أو اضغط على زر + لإنشاء أول ملاحظة.</string>
+    <string name="trash_title">سلة المهملات</string>
+    <string name="reminder_channel_name">تذكيرات ميمو</string>
+    <string name="reminder_channel_desc">إشعارات تذكيراتك الصوتية والمكتوبة</string>
+</resources>

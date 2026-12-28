@@ -82,6 +82,7 @@ fun FichesScreen(
     searchQuery: String,
     semanticSearchEnabled: Boolean,
     selectedCategory: String?,
+    isArabic: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onSemanticSearchChange: (Boolean) -> Unit,
     onSelectCategory: (String?) -> Unit,
@@ -130,12 +131,16 @@ fun FichesScreen(
             ) {
                 Column {
                     Text(
-                        text = "Fiches",
+                        text = if (isArabic) "الملاحظات" else "Fiches",
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "${notes.size} post-it${if (notes.size > 1) "s" else ""}" +
-                            if (selectedCategory != null) " dans $selectedCategory" else "",
+                        text = if (isArabic) {
+                            "${notes.size} ملاحظة" + if (selectedCategory != null) " في $selectedCategory" else ""
+                        } else {
+                            "${notes.size} post-it${if (notes.size > 1) "s" else ""}" +
+                                if (selectedCategory != null) " dans $selectedCategory" else ""
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -179,13 +184,19 @@ fun FichesScreen(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 placeholder = {
-                    Text(if (semanticSearchEnabled) "Rechercher par le sens…" else "Rechercher dans tes fiches…")
+                    Text(
+                        if (isArabic) {
+                            if (semanticSearchEnabled) "البحث بالمعنى…" else "ابحث في ملاحظاتك…"
+                        } else {
+                            if (semanticSearchEnabled) "Rechercher par le sens…" else "Rechercher dans tes fiches…"
+                        }
+                    )
                 },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Effacer la recherche")
+                            Icon(Icons.Filled.Close, contentDescription = if (isArabic) "مسح البحث" else "Effacer la recherche")
                         }
                     }
                 },
@@ -210,13 +221,13 @@ fun FichesScreen(
                 FilterChip(
                     selected = !semanticSearchEnabled,
                     onClick = { onSemanticSearchChange(false) },
-                    label = { Text("Plein texte") },
+                    label = { Text(if (isArabic) "نص كامل" else "Plein texte") },
                     modifier = Modifier.testTag("search_mode_fts"),
                 )
                 FilterChip(
                     selected = semanticSearchEnabled,
                     onClick = { onSemanticSearchChange(true) },
-                    label = { Text("Par le sens") },
+                    label = { Text(if (isArabic) "بالمعنى" else "Par le sens") },
                     modifier = Modifier.testTag("search_mode_semantic"),
                 )
             }
@@ -235,7 +246,7 @@ fun FichesScreen(
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { onSelectCategory(null) },
-                    label = { Text("Toutes") },
+                    label = { Text(if (isArabic) "الكل" else "Toutes") },
                 )
                 categories.forEach { cat ->
                     FilterChip(
@@ -252,7 +263,7 @@ fun FichesScreen(
                     leadingIcon = {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
-                    label = { Text("Catégorie") },
+                    label = { Text(if (isArabic) "تصنيف" else "Catégorie") },
                     modifier = Modifier.testTag("add_category_chip"),
                 )
             }

@@ -34,12 +34,13 @@ data class VoskUiState(
 
 class VoskManager(
     private val context: Context,
-    private val language: String = "fr",
+    initialLanguage: String = "fr",
     private val onFinalTranscript: (String) -> Unit,
 ) {
     private val voskRoot = File(context.filesDir, "vosk").apply { mkdirs() }
-    private val isArabic = language.lowercase().startsWith("ar")
-    private val modelDir = File(voskRoot, if (isArabic) "model-ar" else "model-fr")
+    private var currentLang: String = if (initialLanguage.lowercase().startsWith("ar")) "ar" else "fr"
+    private val isArabic: Boolean get() = currentLang == "ar"
+    private val modelDir: File get() = File(voskRoot, if (isArabic) "model-ar" else "model-fr")
 
     private var voskModel: Model? = null
     private var speechService: SpeechService? = null
@@ -48,6 +49,17 @@ class VoskManager(
     val uiState: StateFlow<VoskUiState> = _uiState.asStateFlow()
 
     init {
+        refreshInstalledState()
+    }
+
+    fun setLanguage(lang: String) {
+        val next = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
+        if (next == currentLang) return
+        stopListening()
+        runCatching { voskModel?.close() }
+        voskModel = null
+        currentLang = next
+        _uiState.update { it.copy(statusMessage = null) }
         refreshInstalledState()
     }
 
@@ -60,19 +72,23 @@ class VoskManager(
     suspend fun downloadModel(): Result<Unit> = withContext(Dispatchers.IO) {
         val zipFile = File(voskRoot, if (isArabic) "vosk-small-ar.zip" else "vosk-small-fr.zip")
         val modelUrl = if (isArabic) SMALL_AR_MODEL_URL else SMALL_FR_MODEL_URL
-        val langName = if (isArabic) "arabe" else "français"
+        val langName = if (isArabic) "العربي" else "français"
         _uiState.update {
-            it.copy(isDownloading = true, downloadProgress = 0f, statusMessage = "Téléchargement du modèle Vosk $langName…")
+            it.copy(
+                isDownloading = true,
+                downloadProgress = 0f,
+                statusMessage = if (isArabic) "جاري تحميل نموذج Vosk $langName…" else "Téléchargement du modèle Vosk $langName…",
+            )
         }
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(SMALL_FR_MODEL_URL).openConnection() as HttpURLConnection).apply {
+            conn = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
                 connectTimeout = 20_000
                 readTimeout = 30_000
             }
             if (conn.responseCode !in 200..299) {
-                val msg = "Téléchargement Vosk refusé (HTTP ${conn.responseCode})."
+                val msg = if (isArabic) "تم رفض تحميل Vosk (HTTP ${conn.responseCode})." else "Téléchargement Vosk refusé (HTTP ${conn.responseCode})."
                 _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
                 return@withContext Result.failure(IllegalStateException(msg))
             }
@@ -98,16 +114,26 @@ class VoskManager(
             zipFile.delete()
             refreshInstalledState()
             _uiState.update {
-                it.copy(isDownloading = false, downloadProgress = null, statusMessage = "Modèle Vosk français installé.")
+                it.copy(
+                    isDownloading = false,
+                    downloadProgress = null,
+                    statusMessage = if (isArabic) "تم تثبيت نموذج Vosk العربي." else "Modèle Vosk français installé.",
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             zipFile.delete()
-            _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = "Téléchargement annulé.") }
+            _uiState.update {
+                it.copy(
+                    isDownloading = false,
+                    downloadProgress = null,
+                    statusMessage = if (isArabic) "تم إلغاء التحميل." else "Téléchargement annulé.",
+                )
+            }
             throw e
         } catch (e: Exception) {
             zipFile.delete()
-            val msg = "Erreur Vosk : ${e.localizedMessage ?: "réseau"}"
+            val msg = if (isArabic) "خطأ Vosk: ${e.localizedMessage ?: "الشبكة"}" else "Erreur Vosk : ${e.localizedMessage ?: "réseau"}"
             _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
             Result.failure(e)
         } finally {
@@ -118,11 +144,15 @@ class VoskManager(
     suspend fun importModelZip(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         val zipFile = File(voskRoot, "vosk-import.zip")
         _uiState.update {
-            it.copy(isDownloading = true, downloadProgress = null, statusMessage = "Importation de l’archive Vosk…")
+            it.copy(
+                isDownloading = true,
+                downloadProgress = null,
+                statusMessage = if (isArabic) "جاري استيراد ملف Vosk…" else "Importation de l’archive Vosk…",
+            )
         }
         try {
             val input = context.contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(IllegalStateException("Impossible d’ouvrir le fichier sélectionné."))
+                ?: return@withContext Result.failure(IllegalStateException(if (isArabic) "تعذر فتح الملف المحدد." else "Impossible d’ouvrir le fichier sélectionné."))
             input.use { src ->
                 FileOutputStream(zipFile).use { out -> src.copyTo(out) }
             }
@@ -133,13 +163,17 @@ class VoskManager(
             _uiState.update {
                 it.copy(
                     isDownloading = false,
-                    statusMessage = if (ok) "Modèle Vosk français importé." else "Archive invalide : aucun modèle Vosk détecté.",
+                    statusMessage = if (ok) {
+                        if (isArabic) "تم استيراد نموذج Vosk العربي." else "Modèle Vosk français importé."
+                    } else {
+                        if (isArabic) "أرشيف غير صالح: لم يتم العثور على نموذج Vosk." else "Archive invalide : aucun modèle Vosk détecté."
+                    },
                 )
             }
-            if (ok) Result.success(Unit) else Result.failure(IllegalStateException("Archive Vosk invalide."))
+            if (ok) Result.success(Unit) else Result.failure(IllegalStateException(if (isArabic) "أرشيف Vosk غير صالح." else "Archive Vosk invalide."))
         } catch (e: Exception) {
             zipFile.delete()
-            val msg = "Erreur import Vosk : ${e.localizedMessage ?: "inconnue"}"
+            val msg = if (isArabic) "خطأ استيراد Vosk: ${e.localizedMessage ?: "غير معروف"}" else "Erreur import Vosk : ${e.localizedMessage ?: "inconnue"}"
             _uiState.update { it.copy(isDownloading = false, statusMessage = msg) }
             Result.failure(e)
         }
@@ -151,13 +185,19 @@ class VoskManager(
         voskModel = null
         modelDir.deleteRecursively()
         refreshInstalledState()
-        _uiState.update { it.copy(statusMessage = "Modèle Vosk supprimé.") }
+        _uiState.update { it.copy(statusMessage = if (isArabic) "تم حذف نموذج Vosk." else "Modèle Vosk supprimé.") }
     }
 
     suspend fun startListening(): Boolean = withContext(Dispatchers.IO) {
         if (!isValidModelDir(modelDir)) {
             _uiState.update {
-                it.copy(statusMessage = "Modèle Vosk français non installé. Télécharge-le ou importe-le dans Réglages.")
+                it.copy(
+                    statusMessage = if (isArabic) {
+                        "نموذج Vosk العربي غير مثبت. قم بتحميله أو استيراده من الإعدادات."
+                    } else {
+                        "Modèle Vosk français non installé. Télécharge-le ou importe-le dans Réglages."
+                    }
+                )
             }
             return@withContext false
         }

@@ -42,6 +42,7 @@ fun PersonalitySettingsCard(
     psychologyTone: String,
     customInstructions: String,
     fastAnswerMode: Boolean,
+    isArabic: Boolean = false,
     onAssistantNameChange: (String) -> Unit,
     onPersonalityStyleChange: (String) -> Unit,
     onPsychologyToneChange: (String) -> Unit,
@@ -51,20 +52,39 @@ fun PersonalitySettingsCard(
     var nameInput by remember(assistantName) { mutableStateOf(assistantName) }
     var instructionsInput by remember(customInstructions) { mutableStateOf(customInstructions) }
 
-    val personalityPresets = listOf(
-        "Chaleureux & concis",
-        "Direct & pragmatique",
-        "Philosophe & calme",
-        "Humoristique & taquin",
-        "Coach motivant",
-    )
+    val personalityPresets = if (isArabic) {
+        listOf(
+            "ودود ومختصر",
+            "مباشر وعملي",
+            "حكيم وهادئ",
+            "مرح وخفيف الظل",
+            "مدرب محفّز",
+        )
+    } else {
+        listOf(
+            "Chaleureux & concis",
+            "Direct & pragmatique",
+            "Philosophe & calme",
+            "Humoristique & taquin",
+            "Coach motivant",
+        )
+    }
 
-    val psychologyPresets = listOf(
-        "Empathique & bienveillant",
-        "Analytique & structuré",
-        "Créatif & enthousiaste",
-        "Stoïque & posé",
-    )
+    val psychologyPresets = if (isArabic) {
+        listOf(
+            "متعاطف ولطيف",
+            "تحليلي ومنظم",
+            "مبدع ومتحمس",
+            "رزين ومتزن",
+        )
+    } else {
+        listOf(
+            "Empathique & bienveillant",
+            "Analytique & structuré",
+            "Créatif & enthousiaste",
+            "Stoïque & posé",
+        )
+    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -87,11 +107,18 @@ fun PersonalitySettingsCard(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Text("Personnalité & Psychologie", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (isArabic) "الشخصية والأسلوب النفسي" else "Personnalité & Psychologie",
+                    style = MaterialTheme.typography.titleLarge,
+                )
             }
 
             Text(
-                text = "Personnalise ton compagnon vocal : son prénom, son caractère, sa façon de raisonner et sa rapidité.",
+                text = if (isArabic) {
+                    "خصّص رفيقك الصوتي: اسمه، طبعه، طريقة تفكيره وسرعة إجابته."
+                } else {
+                    "Personnalise ton compagnon vocal : son prénom, son caractère, sa façon de raisonner et sa rapidité."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -103,8 +130,8 @@ fun PersonalitySettingsCard(
                     nameInput = it
                     onAssistantNameChange(it)
                 },
-                label = { Text("Nom de ton compagnon") },
-                placeholder = { Text("Mémo, Jarvis, Aria, Léo…") },
+                label = { Text(if (isArabic) "اسم المساعد" else "Nom de ton compagnon") },
+                placeholder = { Text(if (isArabic) "ميمو، جارفيس، نور…" else "Mémo, Jarvis, Aria, Léo…") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -129,9 +156,16 @@ fun PersonalitySettingsCard(
                         tint = MaterialTheme.colorScheme.secondary,
                     )
                     Column {
-                        Text("Réponses ultra-rapides", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "1 à 2 phrases courtes et percutantes pour une discussion instantanée",
+                            if (isArabic) "إجابات فائقة السرعة" else "Réponses ultra-rapides",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "جملة إلى جملتين قصيرتين ومباشرتين لحوار سريع"
+                            } else {
+                                "1 à 2 phrases courtes et percutantes pour une discussion instantanée"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -147,7 +181,10 @@ fun PersonalitySettingsCard(
             HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
             // 3. Personality Style Presets
-            Text("Caractère & Tempérament", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (isArabic) "الطبع والمزاج" else "Caractère & Tempérament",
+                style = MaterialTheme.typography.titleSmall,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -162,7 +199,10 @@ fun PersonalitySettingsCard(
             }
 
             // 4. Psychological Posture
-            Text("Posture psychologique", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (isArabic) "الأسلوب النفسي" else "Posture psychologique",
+                style = MaterialTheme.typography.titleSmall,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -183,8 +223,18 @@ fun PersonalitySettingsCard(
                     instructionsInput = it
                     onCustomInstructionsChange(it)
                 },
-                label = { Text("Consignes psychologiques sur mesure (optionnel)") },
-                placeholder = { Text("Ex: Agis comme un ami bienveillant qui me pousse à agir sans stresser…") },
+                label = {
+                    Text(
+                        if (isArabic) "تعليمات نفسية وسلوكية خاصة (اختياري)"
+                        else "Consignes psychologiques sur mesure (optionnel)"
+                    )
+                },
+                placeholder = {
+                    Text(
+                        if (isArabic) "مثال: تصرف كصديق هادئ يشجعني على الإنجاز دون توتر…"
+                        else "Ex: Agis comme un ami bienveillant qui me pousse à agir sans stresser…"
+                    )
+                },
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(12.dp),

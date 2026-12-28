@@ -25,13 +25,16 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -47,13 +50,16 @@ import com.example.ui.screens.ReglagesScreen
 
 private enum class MemoDestination(
     val route: String,
-    val label: String,
+    val labelFr: String,
+    val labelAr: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
 ) {
-    PARLER("parler", "Parler", Icons.Filled.Mic, Icons.Outlined.Mic),
-    FICHES("fiches", "Fiches", Icons.Filled.StickyNote2, Icons.Outlined.StickyNote2),
-    REGLAGES("reglages", "Réglages", Icons.Filled.Settings, Icons.Outlined.Settings),
+    PARLER("parler", "Parler", "تحدث", Icons.Filled.Mic, Icons.Outlined.Mic),
+    FICHES("fiches", "Fiches", "الملاحظات", Icons.Filled.StickyNote2, Icons.Outlined.StickyNote2),
+    REGLAGES("reglages", "Réglages", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings);
+
+    fun label(isArabic: Boolean): String = if (isArabic) labelAr else labelFr
 }
 
 @Composable
@@ -63,6 +69,8 @@ fun MemoApp(viewModel: MemoViewModel) {
     val currentRoute = backStackEntry?.destination?.route ?: MemoDestination.PARLER.route
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isArabic = settings.appLanguage.lowercase().startsWith("ar")
+    val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val voskState by viewModel.voskState.collectAsStateWithLifecycle()
     val llmState by viewModel.llmState.collectAsStateWithLifecycle()
@@ -110,6 +118,7 @@ fun MemoApp(viewModel: MemoViewModel) {
         }
     }
 
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -121,6 +130,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                     NavigationBar(windowInsets = WindowInsets.navigationBars) {
                         MemoDestination.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val destLabel = dest.label(isArabic)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
@@ -133,10 +143,10 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label,
+                                        contentDescription = destLabel,
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(destLabel) },
                                 modifier = Modifier.testTag("nav_${dest.route}"),
                             )
                         }
@@ -153,6 +163,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                     NavigationRail {
                         MemoDestination.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val destLabel = dest.label(isArabic)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
@@ -165,10 +176,10 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label,
+                                        contentDescription = destLabel,
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(destLabel) },
                             )
                         }
                     }
@@ -197,6 +208,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 assistantName = settings.assistantName,
                                 personalityStyle = settings.personalityStyle,
                                 fastAnswerMode = settings.fastAnswerMode,
+                                isArabic = isArabic,
                                 onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
                                 onStartListening = viewModel::startVoiceInput,
@@ -222,6 +234,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 searchQuery = searchQuery,
                                 semanticSearchEnabled = settings.semanticSearchEnabled,
                                 selectedCategory = selectedCategory,
+                                isArabic = isArabic,
                                 onSearchQueryChange = viewModel::onSearchQueryChanged,
                                 onSemanticSearchChange = viewModel::setSemanticSearchEnabled,
                                 onSelectCategory = viewModel::onCategorySelected,
@@ -252,15 +265,21 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 activeNoteCount = activeNoteCount,
                                 journalCount = journalEntries.size,
                                 onThemeModeChange = viewModel::setThemeMode,
+                                onAppLanguageChange = viewModel::setAppLanguage,
                                 onJournalEnabledChange = viewModel::setJournalEnabled,
                                 onClearJournal = viewModel::clearJournal,
                                 onSaveBehaviorChange = viewModel::setSaveBehavior,
                                 onTtsEnabledChange = viewModel::setTtsEnabled,
                                 onTtsRateChange = viewModel::setTtsSpeechRate,
                                 onTestTts = {
-                                    viewModel.voiceManager.speak("Bonjour, je suis Mémo. Je fonctionne hors ligne sur ton téléphone.")
+                                    val sample = if (isArabic) {
+                                        "مرحباً، أنا ${settings.assistantName}. أعمل بدون إنترنت على هاتفك."
+                                    } else {
+                                        "Bonjour, je suis ${settings.assistantName}. Je fonctionne hors ligne sur ton téléphone."
+                                    }
+                                    viewModel.voiceManager.speak(sample)
                                 },
-                                onCheckStt = viewModel.voiceManager::checkOnDeviceSpeechSupport,
+                                onCheckStt = { viewModel.voiceManager.checkOnDeviceSpeechSupport(settings.appLanguage) },
                                 onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
                                 onOpenTtsSettings = viewModel.voiceManager::openTtsSettings,
@@ -312,5 +331,6 @@ fun MemoApp(viewModel: MemoViewModel) {
                 }
             }
         }
+    }
     }
 }

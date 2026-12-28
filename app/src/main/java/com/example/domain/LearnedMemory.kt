@@ -145,11 +145,34 @@ object LearnedFactDetector {
             return cleaned to "Lieu de vie"
         }
 
+        // Arabic fact detection
+        val arNorm = norm.replace('ة', 'ه').replace('ى', 'ي')
+        val arName = Regex("""(?:اسمي|انا اسمي|نادني)\s+([\p{L}\-]+)""").find(arNorm)
+        if (arName != null) {
+            val name = arName.groupValues[1]
+            return "اسم المستخدم هو $name" to "Identité"
+        }
+        if (Regex("""(ابني|ابنتي|زوجتي|زوجي|اخي|اختي|ابي|امي|صديقي)\s+(اسمه|اسمها)""").containsMatchIn(arNorm)) {
+            return cleanStatement(raw) to "Entourage"
+        }
+        if (Regex("""(اعمل ك|اعمل في|وظيفتي|مهنتي|انا مبرمج|انا مهندس|انا طبيب|انا استاذ|انا طالب)""").containsMatchIn(arNorm)) {
+            return cleanStatement(raw) to "Travail"
+        }
+        if (Regex("""(احب كثيرا|اعشق|افضل|هوايتي|طعامي المفضل)""").containsMatchIn(arNorm)) {
+            return cleanStatement(raw) to "Préférences"
+        }
+        if (Regex("""(اكره|لا احب|عندي حساسيه|انا مصاب بحساسيه)""").containsMatchIn(arNorm)) {
+            return cleanStatement(raw) to "Habitudes"
+        }
+        if (Regex("""(اسكن في|اعيش في|اقيم في|مدينتي)""").containsMatchIn(arNorm)) {
+            return cleanStatement(raw) to "Lieu de vie"
+        }
+
         return null
     }
 
     private fun cleanStatement(raw: String): String {
-        return raw.trim(' ', '.', '!', '?', ':')
+        return raw.trim(' ', '.', '!', '?', '؟', ':')
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
 }

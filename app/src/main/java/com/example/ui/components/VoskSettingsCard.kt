@@ -44,6 +44,7 @@ import com.example.voice.VoskUiState
 fun VoskSettingsCard(
     voskState: VoskUiState,
     preferVosk: Boolean,
+    isArabic: Boolean = false,
     onPreferVoskChange: (Boolean) -> Unit,
     onDownloadVosk: () -> Unit,
     onImportVoskZip: (android.net.Uri) -> Unit,
@@ -77,14 +78,25 @@ fun VoskSettingsCard(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Text("Dictée de secours (Vosk français)", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (isArabic) "إملاء احتياطي (Vosk عربي)" else "Dictée de secours (Vosk français)",
+                    style = MaterialTheme.typography.titleLarge,
+                )
             }
 
             Text(
                 text = if (voskState.isInstalled) {
-                    "Modèle français installé (${LocalModelCatalog.formatBytes(voskState.modelSizeBytes)}). Utilisé automatiquement si Android hors ligne est indisponible."
+                    if (isArabic) {
+                        "النموذج العربي مثبت (${LocalModelCatalog.formatBytes(voskState.modelSizeBytes)}). يُستخدم تلقائياً عند عدم توفر Android دون إنترنت."
+                    } else {
+                        "Modèle français installé (${LocalModelCatalog.formatBytes(voskState.modelSizeBytes)}). Utilisé automatiquement si Android hors ligne est indisponible."
+                    }
                 } else {
-                    "Petit modèle français (~41 Mo), téléchargeable ou importable (.zip) pour une reconnaissance 100% hors ligne sur tous les téléphones."
+                    if (isArabic) {
+                        "نموذج عربي خفيف، قابل للتحميل أو الاستيراد (.zip) للتعرف على الصوت 100% دون إنترنت."
+                    } else {
+                        "Petit modèle français (~41 Mo), téléchargeable ou importable (.zip) pour une reconnaissance 100% hors ligne sur tous les téléphones."
+                    }
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (voskState.isInstalled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -112,9 +124,16 @@ fun VoskSettingsCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Utiliser Vosk en priorité", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Bascule la dictée hors ligne sur Vosk même si Android est prêt",
+                            if (isArabic) "استخدام Vosk أولاً" else "Utiliser Vosk en priorité",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "تحويل الإملاء دون إنترنت إلى Vosk حتى لو كان Android جاهزاً"
+                            } else {
+                                "Bascule la dictée hors ligne sur Vosk même si Android est prêt"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -129,7 +148,7 @@ fun VoskSettingsCard(
                     IconButton(onClick = { confirmDelete = true }) {
                         Icon(
                             Icons.Filled.DeleteOutline,
-                            contentDescription = "Supprimer le modèle Vosk",
+                            contentDescription = if (isArabic) "حذف نموذج Vosk" else "Supprimer le modèle Vosk",
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -147,7 +166,7 @@ fun VoskSettingsCard(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Télécharger")
+                        Text(if (isArabic) "تحميل" else "Télécharger")
                     }
                     OutlinedButton(
                         onClick = { zipPicker.launch(arrayOf("application/zip", "*/*")) },
@@ -157,7 +176,7 @@ fun VoskSettingsCard(
                     ) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Importer .zip")
+                        Text(if (isArabic) "استيراد .zip" else "Importer .zip")
                     }
                 }
             }
@@ -167,8 +186,8 @@ fun VoskSettingsCard(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Supprimer le modèle Vosk ?") },
-            text = { Text("Tu pourras le retélécharger ou le réimporter à tout moment.") },
+            title = { Text(if (isArabic) "حذف نموذج Vosk؟" else "Supprimer le modèle Vosk ?") },
+            text = { Text(if (isArabic) "يمكنك إعادة تحميله أو استيراده في أي وقت." else "Tu pourras le retélécharger ou le réimporter à tout moment.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -177,11 +196,11 @@ fun VoskSettingsCard(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("Supprimer")
+                    Text(if (isArabic) "حذف" else "Supprimer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Annuler") }
+                TextButton(onClick = { confirmDelete = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }
