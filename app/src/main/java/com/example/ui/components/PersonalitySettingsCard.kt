@@ -1,0 +1,197 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PersonalitySettingsCard(
+    assistantName: String,
+    personalityStyle: String,
+    psychologyTone: String,
+    customInstructions: String,
+    fastAnswerMode: Boolean,
+    onAssistantNameChange: (String) -> Unit,
+    onPersonalityStyleChange: (String) -> Unit,
+    onPsychologyToneChange: (String) -> Unit,
+    onCustomInstructionsChange: (String) -> Unit,
+    onFastAnswerModeChange: (Boolean) -> Unit,
+) {
+    var nameInput by remember(assistantName) { mutableStateOf(assistantName) }
+    var instructionsInput by remember(customInstructions) { mutableStateOf(customInstructions) }
+
+    val personalityPresets = listOf(
+        "Chaleureux & concis",
+        "Direct & pragmatique",
+        "Philosophe & calme",
+        "Humoristique & taquin",
+        "Coach motivant",
+    )
+
+    val psychologyPresets = listOf(
+        "Empathique & bienveillant",
+        "Analytique & structuré",
+        "Créatif & enthousiaste",
+        "Stoïque & posé",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Psychology,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text("Personnalité & Psychologie", style = MaterialTheme.typography.titleLarge)
+            }
+
+            Text(
+                text = "Personnalise ton compagnon vocal : son prénom, son caractère, sa façon de raisonner et sa rapidité.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // 1. Assistant Name
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = {
+                    nameInput = it
+                    onAssistantNameChange(it)
+                },
+                label = { Text("Nom de ton compagnon") },
+                placeholder = { Text("Mémo, Jarvis, Aria, Léo…") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("assistant_name_input"),
+            )
+
+            // 2. Fast Answer Mode Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                    Column {
+                        Text("Réponses ultra-rapides", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "1 à 2 phrases courtes et percutantes pour une discussion instantanée",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = fastAnswerMode,
+                    onCheckedChange = onFastAnswerModeChange,
+                    modifier = Modifier.testTag("fast_answer_switch"),
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+            // 3. Personality Style Presets
+            Text("Caractère & Tempérament", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                personalityPresets.forEach { style ->
+                    FilterChip(
+                        selected = personalityStyle == style,
+                        onClick = { onPersonalityStyleChange(style) },
+                        label = { Text(style) },
+                    )
+                }
+            }
+
+            // 4. Psychological Posture
+            Text("Posture psychologique", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                psychologyPresets.forEach { tone ->
+                    FilterChip(
+                        selected = psychologyTone == tone,
+                        onClick = { onPsychologyToneChange(tone) },
+                        label = { Text(tone) },
+                    )
+                }
+            }
+
+            // 5. Custom instructions
+            OutlinedTextField(
+                value = instructionsInput,
+                onValueChange = {
+                    instructionsInput = it
+                    onCustomInstructionsChange(it)
+                },
+                label = { Text("Consignes psychologiques sur mesure (optionnel)") },
+                placeholder = { Text("Ex: Agis comme un ami bienveillant qui me pousse à agir sans stresser…") },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_personality_instructions_input"),
+            )
+        }
+    }
+}

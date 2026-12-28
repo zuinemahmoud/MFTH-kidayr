@@ -44,6 +44,11 @@ data class MemoSettings(
     val preferVosk: Boolean = false,
     val handsFreeEnabled: Boolean = false,
     val semanticSearchEnabled: Boolean = false,
+    val assistantName: String = "Mémo",
+    val personalityStyle: String = "Chaleureux & concis",
+    val psychologyTone: String = "Empathique & bienveillant",
+    val customPersonalityInstructions: String = "",
+    val fastAnswerMode: Boolean = true,
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -68,6 +73,11 @@ class MemoPreferences(private val context: Context) {
         val PREFER_VOSK = booleanPreferencesKey("prefer_vosk")
         val HANDS_FREE_ENABLED = booleanPreferencesKey("hands_free_enabled")
         val SEMANTIC_SEARCH_ENABLED = booleanPreferencesKey("semantic_search_enabled")
+        val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
+        val PERSONALITY_STYLE = stringPreferencesKey("personality_style")
+        val PSYCHOLOGY_TONE = stringPreferencesKey("psychology_tone")
+        val CUSTOM_PERSONALITY_INSTRUCTIONS = stringPreferencesKey("custom_personality_instructions")
+        val FAST_ANSWER_MODE = booleanPreferencesKey("fast_answer_mode")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
@@ -92,6 +102,11 @@ class MemoPreferences(private val context: Context) {
             preferVosk = prefs[Keys.PREFER_VOSK] ?: false,
             handsFreeEnabled = prefs[Keys.HANDS_FREE_ENABLED] ?: false,
             semanticSearchEnabled = prefs[Keys.SEMANTIC_SEARCH_ENABLED] ?: false,
+            assistantName = prefs[Keys.ASSISTANT_NAME]?.takeIf { it.isNotBlank() } ?: "Mémo",
+            personalityStyle = prefs[Keys.PERSONALITY_STYLE] ?: "Chaleureux & concis",
+            psychologyTone = prefs[Keys.PSYCHOLOGY_TONE] ?: "Empathique & bienveillant",
+            customPersonalityInstructions = prefs[Keys.CUSTOM_PERSONALITY_INSTRUCTIONS] ?: "",
+            fastAnswerMode = prefs[Keys.FAST_ANSWER_MODE] ?: true,
         )
     }
 
@@ -165,5 +180,26 @@ class MemoPreferences(private val context: Context) {
 
     suspend fun setSemanticSearchEnabled(enabled: Boolean) {
         context.memoDataStore.edit { it[Keys.SEMANTIC_SEARCH_ENABLED] = enabled }
+    }
+
+    suspend fun setAssistantName(name: String) {
+        val clean = name.trim().ifBlank { "Mémo" }
+        context.memoDataStore.edit { it[Keys.ASSISTANT_NAME] = clean }
+    }
+
+    suspend fun setPersonalityStyle(style: String) {
+        context.memoDataStore.edit { it[Keys.PERSONALITY_STYLE] = style }
+    }
+
+    suspend fun setPsychologyTone(tone: String) {
+        context.memoDataStore.edit { it[Keys.PSYCHOLOGY_TONE] = tone }
+    }
+
+    suspend fun setCustomPersonalityInstructions(instructions: String) {
+        context.memoDataStore.edit { it[Keys.CUSTOM_PERSONALITY_INSTRUCTIONS] = instructions }
+    }
+
+    suspend fun setFastAnswerMode(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.FAST_ANSWER_MODE] = enabled }
     }
 }

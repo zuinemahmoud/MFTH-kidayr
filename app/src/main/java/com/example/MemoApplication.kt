@@ -31,6 +31,7 @@ class AppContainer(application: Application) {
     val localLlmEngine: LocalLlmEngine = LocalLlmEngine()
     val onlineProviderStore: OnlineProviderStore = OnlineProviderStore(application)
     val onlineAudioHelper: OnlineAudioHelper = OnlineAudioHelper(application)
+    val learnedMemoryStore: com.example.domain.LearnedMemoryStore = com.example.domain.LearnedMemoryStore(application)
 }
 
 class MemoApplication : Application() {

@@ -17,6 +17,10 @@ import com.example.data.MemoSettings
 import com.example.data.SaveBehavior
 import com.example.data.ThemeMode
 import com.example.domain.FrenchDateParser
+import com.example.domain.DeviceActionHelper
+import com.example.domain.LearnedFact
+import com.example.domain.LearnedFactDetector
+import com.example.domain.LearnedMemoryStore
 import com.example.domain.MemoryAnalyzer
 import com.example.domain.MemoryAuditReport
 import com.example.domain.PendingAction
@@ -65,6 +69,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     private val llmEngine = app.container.localLlmEngine
     private val providerStore = app.container.onlineProviderStore
     private val onlineAudio = app.container.onlineAudioHelper
+    val learnedMemoryStore = app.container.learnedMemoryStore
+    val learnedFacts: StateFlow<List<LearnedFact>> = learnedMemoryStore.facts
+    private val shortConversationCache = mutableListOf<Pair<String, String>>()
 
     val ramAdvice: RamAdvice = LocalModelCatalog.readRamAdvice(application)
 
@@ -349,12 +356,52 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (currentSettings.journalEnabled) {
                     repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
                 }
-                recordMemoReply(replyText, "Local", null, false, currentSettings.journalEnabled)
+                recordMemoReply(replyText, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
                 voiceManager.speak(replyText)
                 return@launch
             }
 
-            val reply = engine.handleInput(text, currentPending)
+            val reply = engine.handleInput(text, currentPending, currentSettings.assistantName)
+
+            // 2b. Auto-detect personal preferences & facts for adaptive memory over time
+            LearnedFactDetector.detect(text)?.let { (fact, category) ->
+                learnedMemoryStore.addFact(fact, category)
+            }
+
+            // 2c. Fast device actions: Open application
+            if (reply.appToLaunch != null) {
+                val (opened, launchFeedback) = DeviceActionHelper.openAppByName(app, reply.appToLaunch)
+                if (currentSettings.journalEnabled) {
+                    repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                }
+                recordMemoReply(launchFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                voiceManager.speak(launchFeedback)
+                return@launch
+            }
+
+            // 2d. Fast device actions: Web search
+            if (reply.webSearchQuery != null) {
+                val (launched, searchFeedback) = DeviceActionHelper.performWebSearch(app, reply.webSearchQuery)
+                if (currentSettings.journalEnabled) {
+                    repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                }
+                recordMemoReply(searchFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                voiceManager.speak(searchFeedback)
+                return@launch
+            }
+
+            // 2e. Continuation handling ("continue", "poursuis", "développe", etc.)
+            val effectivePrompt = if (reply.isContinuation) {
+                val lastReply = shortConversationCache.lastOrNull()?.second
+                    ?: repo.getAllJournalSync().lastOrNull { it.speaker == "MEMO" }?.text
+                if (lastReply != null) {
+                    "Poursuis et développe naturellement ton propos précédent (« ${lastReply.take(280)} ») sans répéter ce que tu as déjà dit."
+                } else {
+                    "Que souhaites-tu que je poursuive ?"
+                }
+            } else {
+                text
+            }
 
             // 3. Check SmartSaveDetector on free-form messages (never nags on chitchat!)
             val smartProposal = if (!reply.handledByRule && currentPending == null && currentSettings.saveBehavior != SaveBehavior.NEVER) {
@@ -375,7 +422,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (currentSettings.journalEnabled) {
                     repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
                 }
-                recordMemoReply(askText, "Local", null, false, currentSettings.journalEnabled)
+                recordMemoReply(askText, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
                 voiceManager.speak(askText)
                 return@launch
             }
@@ -384,7 +431,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             val activeOnlineProviders = onlineProviders.value.filter { it.enabled && it.apiKey.isNotBlank() && it.modelName.isNotBlank() }
             if (!reply.handledByRule && currentSettings.onlineModeEnabled && activeOnlineProviders.isNotEmpty()) {
                 val allNotes = repo.getAllNotesSync()
-                val directMatches = MemoryAnalyzer.selectRelevantNotes(allNotes, text, limit = 6)
+                val directMatches = MemoryAnalyzer.selectRelevantNotes(allNotes, effectivePrompt, limit = 6)
                 val touchesPrivate = directMatches.any { it.isPrivate }
                 if (touchesPrivate) {
                     _feedbackMessage.value = "Fiche privée détectée : aucune donnée envoyée en ligne."
@@ -394,8 +441,8 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val safeNotes = allNotes.filter { !it.isPrivate }
                     val safeSummary = MemoryAnalyzer.buildCompactMemoryContext(safeNotes)
-                    val safeRelevant = MemoryAnalyzer.selectRelevantNotes(safeNotes, text, limit = 6)
-                    val safeJournal = repo.getAllJournalSync().filter { !it.isPrivate }.takeLast(6)
+                    val safeRelevant = MemoryAnalyzer.selectRelevantNotes(safeNotes, effectivePrompt, limit = 6)
+                    val safeJournal = repo.getAllJournalSync().filter { !it.isPrivate }.takeLast(4)
 
                     val memoryBlock = if (safeRelevant.isEmpty()) {
                         "Aucune fiche publique correspondante."
@@ -405,16 +452,25 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     val recentBlock = safeJournal.joinToString("\n") { t ->
-                        val who = if (t.speaker == "USER") "Utilisateur" else "Mémo"
+                        val who = if (t.speaker == "USER") "Utilisateur" else currentSettings.assistantName
                         "$who : ${t.text.take(240)}"
                     }
-                    val systemInstruction = """
-                        Tu es Mémo, un compagnon vocal personnel qui tutoie l'utilisateur.
-                        Réponds en français, de façon courte, claire et naturelle (2 à 4 phrases maximum).
-                        N'invente jamais de faits personnels. Si l'information ne figure pas dans les fiches ci-dessous, réponds exactement : « Je n'ai rien noté là-dessus. »
-                        Quand tu rappelles une information d'une fiche, cite sa date.
+                    val learnedSummary = learnedMemoryStore.buildSummaryPrompt()
+                    val systemInstruction = buildSystemInstruction(currentSettings)
+                    val prompt = """
+                        Résumé fiches : $safeSummary
+
+                        Mémoire apprise sur l'utilisateur :
+                        $learnedSummary
+
+                        Fiches pertinentes :
+                        $memoryBlock
+
+                        Derniers échanges :
+                        $recentBlock
+
+                        Message : $effectivePrompt
                     """.trimIndent()
-                    val prompt = "Résumé : $safeSummary\n\nFiches :\n$memoryBlock\n\nDerniers échanges :\n$recentBlock\n\nMessage : $text"
 
                     _isGenerating.value = true
                     _streamingReply.value = "Interrogation en ligne…"
@@ -424,7 +480,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
                     if (cascade.success != null) {
                         val src = "En ligne : ${cascade.success.providerName}"
-                        recordMemoReply(cascade.success.text, src, safeRelevant.firstOrNull()?.id, false, currentSettings.journalEnabled)
+                        recordMemoReply(cascade.success.text, src, safeRelevant.firstOrNull()?.id, false, currentSettings.journalEnabled, userPrompt = text)
                         speakWithOptionalOnlineFallback(cascade.success.text, currentSettings)
                         return@launch
                     } else if (cascade.failureLog.isNotEmpty()) {
@@ -457,13 +513,13 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         val err = loaded.exceptionOrNull()?.localizedMessage ?: "Erreur de chargement du modèle."
                         _isGenerating.value = false
                         _streamingReply.value = null
-                        recordMemoReply(err, "Local", null, false, currentSettings.journalEnabled)
+                        recordMemoReply(err, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
                         voiceManager.speak(err)
                         return@launch
                     }
                 }
 
-                streamWithLocalLlm(text, currentSettings.journalEnabled)
+                streamWithLocalLlm(effectivePrompt, currentSettings, currentSettings.journalEnabled, originalUserText = text)
                 return@launch
             }
 
@@ -504,18 +560,43 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     isPrivate = reply.isPrivate,
                 )
             }
-            recordMemoReply(reply.text, reply.source, reply.linkedNoteId, reply.isPrivate, currentSettings.journalEnabled)
+            recordMemoReply(reply.text, reply.source, reply.linkedNoteId, reply.isPrivate, currentSettings.journalEnabled, userPrompt = text)
             voiceManager.speak(reply.text)
         }
     }
 
-    private suspend fun streamWithLocalLlm(userText: String, journalEnabled: Boolean) {
+    private fun buildSystemInstruction(s: MemoSettings): String {
+        val speedRule = if (s.fastAnswerMode) {
+            "RÈGLE DE RAPIDITÉ ABSOLUE : Réponds de façon ultra-concise, directe et percutante en 1 à 2 phrases courtes maximum."
+        } else {
+            "Réponds en français, de façon courte, claire et naturelle (2 à 3 phrases maximum)."
+        }
+        val customRule = if (s.customPersonalityInstructions.isNotBlank()) {
+            "Consignes comportementales et psychologiques particulières : ${s.customPersonalityInstructions}\n"
+        } else ""
+
+        return """
+            Tu es ${s.assistantName}, un compagnon vocal personnel autonome qui tutoie l'utilisateur.
+            Personnalité : ${s.personalityStyle}.
+            Posture psychologique : ${s.psychologyTone}.
+            $customRule$speedRule
+            N'invente jamais de faits personnels. Si l'information demandée ne figure pas dans les fiches ci-dessous ou la mémoire apprise, réponds exactement : « Je n'ai rien noté là-dessus. »
+            Quand tu rappelles une information issue d'une fiche, cite sa date.
+        """.trimIndent()
+    }
+
+    private suspend fun streamWithLocalLlm(
+        userText: String,
+        currentSettings: MemoSettings,
+        journalEnabled: Boolean,
+        originalUserText: String = userText,
+    ) {
         val modelLabel = llmEngine.activeDisplayName ?: "Modèle local"
         val sourceLabel = "Local ($modelLabel)"
         val allNotes = repo.getAllNotesSync()
         val memorySummary = MemoryAnalyzer.buildCompactMemoryContext(allNotes)
         val relevantNotes = MemoryAnalyzer.selectRelevantNotes(allNotes, userText, limit = 6)
-        val recentTurns = repo.getAllJournalSync().takeLast(6)
+        val recentTurns = repo.getAllJournalSync().takeLast(4)
 
         val memoryBlock = if (relevantNotes.isEmpty()) {
             "Aucune fiche correspondante trouvée en mémoire."
@@ -529,21 +610,20 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             "Début de la conversation."
         } else {
             recentTurns.joinToString("\n") { t ->
-                val who = if (t.speaker == "USER") "Utilisateur" else "Mémo"
+                val who = if (t.speaker == "USER") "Utilisateur" else currentSettings.assistantName
                 "$who : ${t.text.take(240)}"
             }
         }
 
-        val systemInstruction = """
-            Tu es Mémo, un compagnon vocal personnel hors ligne qui tutoie l'utilisateur.
-            Réponds toujours en français, de façon courte, claire et naturelle (2 à 4 phrases maximum sauf demande contraire).
-            N'invente jamais de faits personnels. Si l'information demandée ne figure pas dans les fiches ci-dessous, réponds exactement : « Je n'ai rien noté là-dessus. »
-            Quand tu rappelles une information issue d'une fiche, cite sa date.
-        """.trimIndent()
+        val learnedBlock = learnedMemoryStore.buildSummaryPrompt()
+        val systemInstruction = buildSystemInstruction(currentSettings)
 
         val fullPrompt = """
             Résumé global de la mémoire :
             $memorySummary
+
+            Faits importants appris sur l'utilisateur :
+            $learnedBlock
 
             Fiches pertinentes en mémoire :
             $memoryBlock
@@ -580,6 +660,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 linkedNoteId = relevantNotes.firstOrNull()?.id,
                 isPrivate = relevantNotes.any { it.isPrivate },
                 journalEnabled = journalEnabled,
+                userPrompt = originalUserText,
             )
         } catch (e: CancellationException) {
             throw e
@@ -588,7 +669,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             val errText = "Erreur du modèle local : ${e.localizedMessage ?: "génération interrompue"}."
             _isGenerating.value = false
             _streamingReply.value = null
-            recordMemoReply(errText, sourceLabel, null, false, journalEnabled)
+            recordMemoReply(errText, sourceLabel, null, false, journalEnabled, userPrompt = originalUserText)
         }
     }
 
@@ -598,7 +679,14 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         linkedNoteId: Long?,
         isPrivate: Boolean,
         journalEnabled: Boolean,
+        userPrompt: String? = null,
     ) {
+        if (userPrompt != null) {
+            shortConversationCache.add(userPrompt to text)
+            if (shortConversationCache.size > 4) {
+                shortConversationCache.removeAt(0)
+            }
+        }
         if (journalEnabled) {
             repo.addJournalEntry(
                 speaker = "MEMO",
@@ -1058,6 +1146,51 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         voskManager.deleteModel()
         viewModelScope.launch { prefs.setPreferVosk(false) }
         _feedbackMessage.value = "Modèle Vosk supprimé."
+    }
+
+    // Personalization, Psychology & Adaptive Learning
+    fun setAssistantName(name: String) {
+        viewModelScope.launch { prefs.setAssistantName(name) }
+    }
+
+    fun setPersonalityStyle(style: String) {
+        viewModelScope.launch { prefs.setPersonalityStyle(style) }
+    }
+
+    fun setPsychologyTone(tone: String) {
+        viewModelScope.launch { prefs.setPsychologyTone(tone) }
+    }
+
+    fun setCustomPersonalityInstructions(instructions: String) {
+        viewModelScope.launch { prefs.setCustomPersonalityInstructions(instructions) }
+    }
+
+    fun setFastAnswerMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setFastAnswerMode(enabled)
+            _feedbackMessage.value = if (enabled) "Mode ultra-rapide activé (1 à 2 phrases max)." else "Mode standard activé."
+        }
+    }
+
+    fun addLearnedFact(fact: String, category: String = "Préférences") {
+        viewModelScope.launch {
+            val ok = learnedMemoryStore.addFact(fact, category)
+            _feedbackMessage.value = if (ok) "Retenu : « $fact »" else "Ce fait est déjà connu."
+        }
+    }
+
+    fun removeLearnedFact(id: String) {
+        viewModelScope.launch {
+            learnedMemoryStore.removeFact(id)
+            _feedbackMessage.value = "Fait retiré de la mémoire."
+        }
+    }
+
+    fun clearLearnedFacts() {
+        viewModelScope.launch {
+            learnedMemoryStore.clearAll()
+            _feedbackMessage.value = "Mémoire apprise réinitialisée."
+        }
     }
 
     override fun onCleared() {

@@ -1,0 +1,124 @@
+package com.example.domain
+
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import java.net.URLEncoder
+
+object DeviceActionHelper {
+
+    private val COMMON_APP_ALIASES = mapOf(
+        "appareil photo" to listOf("camera", "photo", "appareil"),
+        "camera" to listOf("camera", "photo"),
+        "photos" to listOf("photos", "gallery", "galerie"),
+        "galerie" to listOf("gallery", "photos", "galerie"),
+        "calculatrice" to listOf("calculator", "calc", "calculatrice"),
+        "horloge" to listOf("clock", "alarm", "horloge", "reveil"),
+        "reveil" to listOf("clock", "alarm", "horloge", "reveil"),
+        "messages" to listOf("messaging", "message", "sms", "mms"),
+        "sms" to listOf("messaging", "message", "sms"),
+        "telephone" to listOf("dialer", "phone", "telephone", "appels"),
+        "appels" to listOf("dialer", "phone", "telephone", "appels"),
+        "contacts" to listOf("contacts", "carnet"),
+        "parametres" to listOf("settings", "parametres", "reglages"),
+        "reglages" to listOf("settings", "parametres", "reglages"),
+        "navigateur" to listOf("chrome", "browser", "internet", "firefox"),
+        "chrome" to listOf("chrome", "browser"),
+        "youtube" to listOf("youtube"),
+        "spotify" to listOf("spotify", "musique", "music"),
+        "musique" to listOf("spotify", "music", "musique"),
+        "play store" to listOf("vending", "playstore", "store"),
+        "fichiers" to listOf("files", "documents", "fichiers", "explorer"),
+        "maps" to listOf("maps", "plans", "navigation", "waze"),
+        "plans" to listOf("maps", "plans"),
+        "gmail" to listOf("gmail", "mail", "email"),
+        "mail" to listOf("gmail", "mail", "email", "courrier"),
+    )
+
+    fun openAppByName(context: Context, rawQuery: String): Pair<Boolean, String> {
+        val query = rawQuery.trim().lowercase()
+        val normQuery = FrenchDateParser.normalize(query)
+        if (normQuery.isBlank()) {
+            return false to "Précise quelle application tu souhaites ouvrir."
+        }
+
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+
+        val resolveInfos = runCatching {
+            pm.queryIntentActivities(launcherIntent, 0)
+        }.getOrNull().orEmpty()
+
+        if (resolveInfos.isEmpty()) {
+            return false to "Impossible d'accéder aux applications de l'appareil."
+        }
+
+        // 1. Direct label match
+        for (info in resolveInfos) {
+            val label = info.loadLabel(pm).toString()
+            val normLabel = FrenchDateParser.normalize(label)
+            if (normLabel.equals(normQuery, ignoreCase = true) || normLabel.contains(normQuery) || normQuery.contains(normLabel)) {
+                val pkg = info.activityInfo.packageName
+                val launch = pm.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                    return true to "J’ouvre $label."
+                }
+            }
+        }
+
+        // 2. Alias match for standard apps
+        val aliases = COMMON_APP_ALIASES[normQuery]
+            ?: COMMON_APP_ALIASES.entries.firstOrNull { normQuery.contains(it.key) }?.value
+            ?: emptyList()
+
+        if (aliases.isNotEmpty()) {
+            for (info in resolveInfos) {
+                val label = info.loadLabel(pm).toString()
+                val pkg = info.activityInfo.packageName.lowercase()
+                val normLabel = FrenchDateParser.normalize(label)
+                if (aliases.any { alias -> normLabel.contains(alias) || pkg.contains(alias) }) {
+                    val launch = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                        return true to "J’ouvre $label."
+                    }
+                }
+            }
+        }
+
+        return false to "Je n’ai pas trouvé l’application « $rawQuery » sur ton téléphone."
+    }
+
+    fun performWebSearch(context: Context, rawQuery: String): Pair<Boolean, String> {
+        val query = rawQuery.trim()
+        if (query.isBlank()) {
+            return false to "Précise ta recherche."
+        }
+
+        return try {
+            val intent = Intent(Intent.ACTION_WEB_SEARCH).apply {
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true to "Je lance la recherche pour « $query »."
+            } else {
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                true to "Je lance la recherche pour « $query »."
+            }
+        } catch (e: Exception) {
+            false to "Impossible d’ouvrir le navigateur : ${e.localizedMessage ?: "erreur"}"
+        }
+    }
+}

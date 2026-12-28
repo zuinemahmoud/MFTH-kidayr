@@ -71,8 +71,11 @@ import com.example.llm.LocalModelSpec
 import com.example.llm.RamAdvice
 import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
+import com.example.domain.LearnedFact
+import com.example.ui.components.LearnedMemoryCard
 import com.example.ui.components.LocalModelsSection
 import com.example.ui.components.OnlineSettingsSection
+import com.example.ui.components.PersonalitySettingsCard
 import com.example.ui.components.VoskSettingsCard
 import com.example.voice.OfflinePackStatus
 import com.example.voice.VoiceUiState
@@ -130,6 +133,15 @@ fun ReglagesScreen(
     onImportVoskZip: (android.net.Uri) -> Unit,
     onDeleteVosk: () -> Unit,
     onSemanticSearchChange: (Boolean) -> Unit,
+    learnedFacts: List<LearnedFact>,
+    onAddLearnedFact: (String, String) -> Unit,
+    onRemoveLearnedFact: (String) -> Unit,
+    onClearLearnedFacts: () -> Unit,
+    onAssistantNameChange: (String) -> Unit,
+    onPersonalityStyleChange: (String) -> Unit,
+    onPsychologyToneChange: (String) -> Unit,
+    onCustomPersonalityInstructionsChange: (String) -> Unit,
+    onFastAnswerModeChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
@@ -191,6 +203,29 @@ fun ReglagesScreen(
                 }
             }
         }
+
+        // 1b. Personnalité & Psychologie
+        PersonalitySettingsCard(
+            assistantName = settings.assistantName,
+            personalityStyle = settings.personalityStyle,
+            psychologyTone = settings.psychologyTone,
+            customInstructions = settings.customPersonalityInstructions,
+            fastAnswerMode = settings.fastAnswerMode,
+            onAssistantNameChange = onAssistantNameChange,
+            onPersonalityStyleChange = onPersonalityStyleChange,
+            onPsychologyToneChange = onPsychologyToneChange,
+            onCustomInstructionsChange = onCustomPersonalityInstructionsChange,
+            onFastAnswerModeChange = onFastAnswerModeChange,
+        )
+
+        // 1c. Mémoire adaptative (ce que l'assistant a appris)
+        LearnedMemoryCard(
+            assistantName = settings.assistantName,
+            facts = learnedFacts,
+            onAddFact = onAddLearnedFact,
+            onRemoveFact = onRemoveLearnedFact,
+            onClearAll = onClearLearnedFacts,
+        )
 
         // 2. Voix hors ligne (STT + TTS)
         SettingsSectionCard(title = "Voix hors ligne", icon = Icons.Filled.Mic) {

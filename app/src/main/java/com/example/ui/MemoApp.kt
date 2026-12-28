@@ -85,6 +85,7 @@ fun MemoApp(viewModel: MemoViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val activeNoteCount by viewModel.activeNoteCount.collectAsStateWithLifecycle()
+    val learnedFacts by viewModel.learnedFacts.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -193,6 +194,9 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 streamingReply = streamingReply,
                                 isGenerating = isGenerating,
                                 handsFreeEnabled = settings.handsFreeEnabled,
+                                assistantName = settings.assistantName,
+                                personalityStyle = settings.personalityStyle,
+                                fastAnswerMode = settings.fastAnswerMode,
                                 onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
                                 onStartListening = viewModel::startVoiceInput,
@@ -293,6 +297,15 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onImportVoskZip = viewModel::importVoskZip,
                                 onDeleteVosk = viewModel::deleteVoskModel,
                                 onSemanticSearchChange = viewModel::setSemanticSearchEnabled,
+                                learnedFacts = learnedFacts,
+                                onAddLearnedFact = viewModel::addLearnedFact,
+                                onRemoveLearnedFact = viewModel::removeLearnedFact,
+                                onClearLearnedFacts = viewModel::clearLearnedFacts,
+                                onAssistantNameChange = viewModel::setAssistantName,
+                                onPersonalityStyleChange = viewModel::setPersonalityStyle,
+                                onPsychologyToneChange = viewModel::setPsychologyTone,
+                                onCustomPersonalityInstructionsChange = viewModel::setCustomPersonalityInstructions,
+                                onFastAnswerModeChange = viewModel::setFastAnswerMode,
                             )
                         }
                     }

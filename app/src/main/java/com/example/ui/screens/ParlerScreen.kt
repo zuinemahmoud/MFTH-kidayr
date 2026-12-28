@@ -97,6 +97,9 @@ fun ParlerScreen(
     streamingReply: String?,
     isGenerating: Boolean,
     handsFreeEnabled: Boolean,
+    assistantName: String = "Mémo",
+    personalityStyle: String = "Chaleureux & concis",
+    fastAnswerMode: Boolean = true,
     onToggleHandsFree: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
     onStartListening: () -> Unit,
@@ -146,16 +149,16 @@ fun ParlerScreen(
         ) {
             Column {
                 Text(
-                    text = "Mémo",
+                    text = assistantName,
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
                     text = when (llmState) {
-                        is LlmEngineState.Ready -> "Cerveau local : ${llmState.modelName}"
+                        is LlmEngineState.Ready -> "$personalityStyle • ${llmState.modelName}"
                         is LlmEngineState.Loading -> "Chargement : ${llmState.modelName}…"
                         is LlmEngineState.ReleasedLowMemory -> "Modèle libéré (mémoire faible)"
-                        else -> "Compagnon vocal hors ligne"
+                        else -> "$personalityStyle • ${if (fastAnswerMode) "Réponses express" else "Compagnon vocal"}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -287,10 +290,12 @@ fun ParlerScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val suggestions = listOf(
+                            "Ouvre l'appareil photo",
+                            "Cherche sur le web le train pour Paris",
+                            "Quelle heure est-il ?",
                             "Note ça : acheter du pain",
-                            "Rappelle-moi demain à 10h d’appeler le dentiste",
+                            "Rappelle-moi demain à 10h",
                             "Mes rappels",
-                            "Mes fiches",
                         )
                         suggestions.forEach { sample ->
                             AssistChip(

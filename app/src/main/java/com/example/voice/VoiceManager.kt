@@ -58,8 +58,6 @@ class VoiceManager(
     private var speechRate: Float = 1.0f
     @Volatile private var activeUtterances: Int = 0
     var onSpeakingFinished: (() -> Unit)? = null
-    @Volatile private var activeUtterances: Int = 0
-    var onSpeakingFinished: (() -> Unit)? = null
 
     private val _uiState = MutableStateFlow(VoiceUiState())
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
