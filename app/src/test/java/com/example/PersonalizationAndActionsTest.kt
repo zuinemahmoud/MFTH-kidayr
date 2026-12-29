@@ -191,9 +191,16 @@ class PersonalizationAndActionsTest {
     fun diagnosticsRecordsLatencyAndErrors() {
         com.example.domain.AppDiagnostics.clear()
         com.example.domain.AppDiagnostics.recordLatency("ENGINE", 14L, "Express")
+        com.example.domain.AppDiagnostics.recordLatency("ENGINE", 26L, "Express")
+        com.example.domain.AppDiagnostics.recordMemoryTrim("Test low RAM")
         val snap = com.example.domain.AppDiagnostics.snapshot.value
-        assertEquals(14L, snap.lastLatencyMs)
+        assertEquals(26L, snap.lastLatencyMs)
+        assertEquals(20L, snap.avgLatencyMs)
+        assertEquals(26L, snap.maxLatencyMs)
+        assertEquals(2, snap.perfSampleCount)
+        assertEquals(1, snap.memoryTrimCount)
         assertTrue(snap.events.any { it.tag == "ENGINE" && it.message.contains("14 ms") })
+        assertTrue(snap.events.any { it.tag == "MEM" && it.message.contains("Test low RAM") })
     }
 
     @Test

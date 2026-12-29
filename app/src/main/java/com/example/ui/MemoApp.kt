@@ -80,6 +80,8 @@ fun MemoApp(viewModel: MemoViewModel) {
     val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
     val interactiveVoiceOpen by viewModel.isInteractiveVoiceOpen.collectAsStateWithLifecycle()
+    val isLivePaused by viewModel.isLivePaused.collectAsStateWithLifecycle()
+    val lastLiveUserText by viewModel.lastLiveUserText.collectAsStateWithLifecycle()
     val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
     val threads by viewModel.threads.collectAsStateWithLifecycle()
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
@@ -226,6 +228,11 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onUserDisplayNameChange = viewModel::setUserDisplayName,
                                 onMoodSelected = viewModel::setCompanionMood,
                                 onSetInteractiveVoiceOpen = viewModel::setInteractiveVoiceOpen,
+                                isLivePaused = isLivePaused,
+                                lastLiveUserText = lastLiveUserText,
+                                onOpenLiveMode = viewModel::openLiveMode,
+                                onCloseLiveMode = viewModel::closeLiveMode,
+                                onToggleLivePause = viewModel::toggleLivePause,
                                 onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
                                 onStartListening = viewModel::startVoiceInput,

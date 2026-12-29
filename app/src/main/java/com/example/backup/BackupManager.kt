@@ -51,10 +51,11 @@ class BackupManager(
                 val notes = repository.getAllNotesSync()
                 val journal = repository.getAllJournalSync()
                 val categories = repository.getAllCategoriesSync()
+                val threads = repository.getAllThreadsSync()
                 val now = System.currentTimeMillis()
                 val cleanName = assistantName.trim().ifBlank { "Mémo" }
 
-                val jsonPayload = buildJson(notes, journal, categories, now, cleanName)
+                val jsonPayload = buildJson(notes, journal, categories, threads, now, cleanName)
                 val markdownPayload = buildMarkdown(notes, journal, now, cleanName)
 
                 writeTextFile(tree, "memo-sauvegarde.json", "application/json", jsonPayload)
@@ -124,10 +125,38 @@ class BackupManager(
                             isDeleted = obj.optBoolean("isDeleted", false),
                             deletedAt = deletedAt,
                             colorKey = obj.optString("colorKey", "yellow"),
+                            recurrenceRule = obj.optString("recurrenceRule", "NONE").ifBlank { "NONE" },
                         )
                     )
                     existingNotes.add(key)
                     importedNotes++
+                }
+
+                // Restore conversation threads (v2 backup format; v1 falls back cleanly to default thread)
+                val threadIdMap = mutableMapOf<Long, Long>()
+                val defaultThreadId = repository.ensureDefaultThread()
+                val existingThreadsByKey = repository.getAllThreadsSync()
+                    .associateBy { "${it.title}|${it.createdAt}" }
+                    .toMutableMap()
+                val threadsArr = root.optJSONArray("threads") ?: JSONArray()
+                for (i in 0 until threadsArr.length()) {
+                    val obj = threadsArr.getJSONObject(i)
+                    val oldId = obj.optLong("id", MemoRepository.DEFAULT_THREAD_ID)
+                    val title = obj.optString("title", "Discussion").trim().ifBlank { "Discussion" }
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val updatedAt = obj.optLong("updatedAt", createdAt)
+                    val key = "$title|$createdAt"
+                    val existing = existingThreadsByKey[key]
+                    val newId = if (oldId == MemoRepository.DEFAULT_THREAD_ID) {
+                        defaultThreadId
+                    } else if (existing != null) {
+                        existing.id
+                    } else {
+                        val createdId = repository.createThreadWithTimestamps(title, createdAt, updatedAt)
+                        existingThreadsByKey[key] = com.example.data.ChatThreadEntity(createdId, title, createdAt, updatedAt)
+                        createdId
+                    }
+                    threadIdMap[oldId] = newId
                 }
 
                 val existingJournal = repository.getAllJournalSync()
@@ -143,6 +172,8 @@ class BackupManager(
                     val ts = obj.optLong("timestamp", System.currentTimeMillis())
                     val key = "$speaker|$ts|$text"
                     if (key in existingJournal || text.isBlank()) continue
+                    val oldThreadId = obj.optLong("threadId", MemoRepository.DEFAULT_THREAD_ID)
+                    val mappedThreadId = threadIdMap[oldThreadId] ?: defaultThreadId
 
                     repository.addJournalEntry(
                         speaker = speaker,
@@ -151,6 +182,7 @@ class BackupManager(
                         linkedNoteId = null,
                         isPrivate = obj.optBoolean("isPrivate", false),
                         timestamp = ts,
+                        threadId = mappedThreadId,
                     )
                     existingJournal.add(key)
                     importedJournal++
@@ -181,12 +213,13 @@ class BackupManager(
         notes: List<MemoNoteEntity>,
         journal: List<JournalEntryEntity>,
         categories: List<CustomCategoryEntity>,
+        threads: List<com.example.data.ChatThreadEntity>,
         exportedAt: Long,
         assistantName: String,
     ): String {
         val root = JSONObject()
         root.put("app", assistantName)
-        root.put("formatVersion", 1)
+        root.put("formatVersion", 2)
         root.put("exportedAt", exportedAt)
         root.put("exportedAtReadable", FrenchDateParser.formatShortDate(exportedAt))
 
@@ -200,6 +233,18 @@ class BackupManager(
             )
         }
         root.put("categories", catArr)
+
+        val threadsArr = JSONArray()
+        for (t in threads) {
+            threadsArr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("createdAt", t.createdAt)
+                    .put("updatedAt", t.updatedAt)
+            )
+        }
+        root.put("threads", threadsArr)
 
         val notesArr = JSONArray()
         for (n in notes) {
@@ -218,6 +263,7 @@ class BackupManager(
                     .put("isDeleted", n.isDeleted)
                     .put("deletedAt", n.deletedAt ?: JSONObject.NULL)
                     .put("colorKey", n.colorKey)
+                    .put("recurrenceRule", n.recurrenceRule)
             )
         }
         root.put("notes", notesArr)
@@ -232,6 +278,7 @@ class BackupManager(
                     .put("timestamp", j.timestamp)
                     .put("source", j.source)
                     .put("isPrivate", j.isPrivate)
+                    .put("threadId", j.threadId)
             )
         }
         root.put("journal", journalArr)

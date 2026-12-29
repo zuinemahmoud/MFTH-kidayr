@@ -96,8 +96,10 @@ class LocalLlmEngine {
         systemInstruction: String,
         fastMode: Boolean = true,
     ): Flow<String> = flow {
-        val activeEngine = mutex.withLock { engine }
-            ?: error("Aucun modèle local chargé.")
+        val (activeEngine, startGen) = mutex.withLock {
+            synchronized(engineLock) { engine to activeGeneration }
+        }
+        if (activeEngine == null) error("Aucun modèle local chargé.")
 
         val config = ConversationConfig(
             systemInstruction = Contents.of(systemInstruction),
@@ -110,11 +112,13 @@ class LocalLlmEngine {
 
         var conversation: Conversation? = null
         try {
+            if (activeGeneration != startGen) return@flow
             conversation = activeEngine.createConversation(config)
             conversation.sendMessageStream(
                 text = prompt,
                 maxOutputToken = if (fastMode) 110 else 280,
             ).collect { message ->
+                if (activeGeneration != startGen) return@collect
                 val chunk = message.toString()
                 if (chunk.isNotEmpty()) {
                     emit(chunk)
@@ -127,27 +131,61 @@ class LocalLlmEngine {
         }
     }.flowOn(Dispatchers.IO)
 
+    private val engineLock = Any()
+    @Volatile private var activeGeneration: Long = 0L
+
     fun releaseForLowMemory() {
+        val toClose: Engine?
         val previousName = (_state.value as? LlmEngineState.Ready)?.modelName
-        if (engine != null) {
-            closeInternal()
-            if (previousName != null) {
-                _state.value = LlmEngineState.ReleasedLowMemory(previousName)
+        synchronized(engineLock) {
+            activeGeneration++
+            toClose = engine
+            engine = null
+            loadedFileName = null
+            loadedPath = null
+        }
+        if (toClose != null) {
+            _state.value = if (previousName != null) {
+                LlmEngineState.ReleasedLowMemory(previousName)
             } else {
-                _state.value = LlmEngineState.Idle
+                LlmEngineState.Idle
+            }
+            com.example.domain.AppDiagnostics.recordMemoryTrim("Libération $previousName (mémoire faible)")
+            // Never block main thread inside Application.onTrimMemory / onLowMemory
+            Thread({ runCatching { toClose.close() } }, "MemoLlmClose").apply {
+                isDaemon = true
+                start()
             }
         }
     }
 
     fun unload() {
-        closeInternal()
+        val toClose: Engine?
+        synchronized(engineLock) {
+            activeGeneration++
+            toClose = engine
+            engine = null
+            loadedFileName = null
+            loadedPath = null
+        }
         _state.value = LlmEngineState.Idle
+        if (toClose != null) {
+            Thread({ runCatching { toClose.close() } }, "MemoLlmUnload").apply {
+                isDaemon = true
+                start()
+            }
+        }
     }
 
     private fun closeInternal() {
-        runCatching { engine?.close() }
-        engine = null
-        loadedFileName = null
-        loadedPath = null
+        val toClose: Engine?
+        synchronized(engineLock) {
+            activeGeneration++
+            toClose = engine
+            engine = null
+            loadedFileName = null
+            loadedPath = null
+        }
+        runCatching { toClose?.close() }
     }
 }

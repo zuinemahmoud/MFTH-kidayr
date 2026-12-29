@@ -31,10 +31,21 @@ class MemoRepository(
         return threadDao.insert(ChatThreadEntity(id = DEFAULT_THREAD_ID, title = defaultTitle))
     }
 
+    suspend fun getAllThreadsSync(): List<ChatThreadEntity> = threadDao.getAllSync()
+
     suspend fun createThread(title: String = "Nouvelle discussion"): Long {
         val now = System.currentTimeMillis()
         return threadDao.insert(ChatThreadEntity(title = title.trim().ifBlank { "Nouvelle discussion" }, createdAt = now, updatedAt = now))
     }
+
+    suspend fun createThreadWithTimestamps(title: String, createdAt: Long, updatedAt: Long): Long =
+        threadDao.insert(
+            ChatThreadEntity(
+                title = title.trim().ifBlank { "Discussion" },
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+            )
+        )
 
     suspend fun renameThread(id: Long, title: String) {
         val clean = title.trim()
@@ -68,7 +79,7 @@ class MemoRepository(
 
         val likeQuery = "%$trimmed%"
         val ftsTokens = trimmed
-            .replace(Regex("""["'*^():{}\[\]\\]"""), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 2 }
             .map { "${it}*" }

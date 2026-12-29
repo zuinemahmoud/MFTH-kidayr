@@ -338,7 +338,7 @@ fun LocalModelsSection(
                                     }
                                 } else {
                                     Button(onClick = {
-                                        if (spec.mayRequireHfToken) {
+                                        if (spec.mayRequireHfToken || dl.requiresAuth) {
                                             downloadSpecForToken = spec
                                         } else {
                                             onStartDownload(spec, null)
@@ -346,7 +346,7 @@ fun LocalModelsSection(
                                     }) {
                                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Reprendre")
+                                        Text(if (dl.requiresAuth) "Jeton HF" else "Reprendre")
                                     }
                                 }
                                 TextButton(onClick = { onCancelDownload(spec.id, spec.fileName) }) {

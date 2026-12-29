@@ -131,6 +131,18 @@ fun DebugDiagnosticsSheet(
                         label = if (isArabic) "آخر استجابة" else "Dernière latence",
                         value = snapshot.lastLatencyMs?.let { "$it ms" } ?: "—",
                     )
+                    if (snapshot.perfSampleCount > 0) {
+                        MetricLine(
+                            label = if (isArabic) "المتوسط / الأقصى" else "Moyenne / Max",
+                            value = "${snapshot.avgLatencyMs ?: "—"} / ${snapshot.maxLatencyMs ?: "—"} ms (${snapshot.perfSampleCount})",
+                        )
+                    }
+                    if (snapshot.memoryTrimCount > 0) {
+                        MetricLine(
+                            label = if (isArabic) "تحرير الذاكرة" else "Libérations RAM",
+                            value = "${snapshot.memoryTrimCount}",
+                        )
+                    }
                     MetricLine(
                         label = if (isArabic) "الذكاء المحلي" else "Modèle LLM",
                         value = when (llmState) {

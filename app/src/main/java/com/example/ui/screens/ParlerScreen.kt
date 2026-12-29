@@ -5,9 +5,17 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -125,6 +134,11 @@ fun ParlerScreen(
     onUserDisplayNameChange: (String) -> Unit = {},
     onMoodSelected: (CompanionMood) -> Unit = {},
     onSetInteractiveVoiceOpen: (Boolean) -> Unit,
+    isLivePaused: Boolean = false,
+    lastLiveUserText: String = "",
+    onOpenLiveMode: () -> Unit = { onSetInteractiveVoiceOpen(true) },
+    onCloseLiveMode: () -> Unit = { onSetInteractiveVoiceOpen(false) },
+    onToggleLivePause: () -> Unit = {},
     onToggleHandsFree: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
     onStartListening: () -> Unit,
@@ -188,8 +202,7 @@ fun ParlerScreen(
         if (granted) {
             if (pendingInteractiveStart) {
                 pendingInteractiveStart = false
-                onSetInteractiveVoiceOpen(true)
-                onToggleHandsFree(true)
+                onOpenLiveMode()
             } else {
                 onStartListening()
             }
@@ -218,10 +231,21 @@ fun ParlerScreen(
         }
     }
 
+    val isVoiceActive = voiceState.isListening || voiceState.isSpeaking || isGenerating
+    val pulseTransition = rememberInfiniteTransition(label = "chatPulse")
+    val livePulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "avatarPulse",
+    )
+
     if (interactiveVoiceOpen) {
         BackHandler {
-            onSetInteractiveVoiceOpen(false)
-            onStopListening()
+            onCloseLiveMode()
         }
     }
 
@@ -282,7 +306,9 @@ fun ParlerScreen(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier
+                                .size(28.dp)
+                                .scale(if (isVoiceActive) livePulseScale else 1f),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
@@ -311,18 +337,27 @@ fun ParlerScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            val modeSubtitle = when (llmState) {
-                                is LlmEngineState.Ready -> llmState.modelName
-                                is LlmEngineState.Loading -> if (isArabic) "تحميل…" else "Chargement…"
+                            val modeSubtitle = when {
+                                voiceState.isListening -> if (isArabic) "يستمع…" else "À l’écoute…"
+                                voiceState.isSpeaking -> if (isArabic) "يتحدث…" else "En train de parler…"
+                                isGenerating -> if (isArabic) "يفكر…" else "Réflexion…"
+                                llmState is LlmEngineState.Ready -> llmState.modelName
+                                llmState is LlmEngineState.Loading -> if (isArabic) "تحميل…" else "Chargement…"
                                 else -> if (isArabic) companionMood.statusAr else companionMood.statusFr
                             }
-                            Text(
-                                text = modeSubtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            AnimatedContent(
+                                targetState = modeSubtitle,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                label = "headerSubtitle",
+                            ) { label ->
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -342,10 +377,7 @@ fun ParlerScreen(
                     IconButton(
                         onClick = {
                             launchWithMicPermission(interactiveMode = true) {
-                                onSetInteractiveVoiceOpen(true)
-                                if (!voiceState.isListening && !voiceState.isSpeaking && !isGenerating) {
-                                    onStartListening()
-                                }
+                                onOpenLiveMode()
                             }
                         },
                         modifier = Modifier.testTag("open_interactive_mode_button"),
@@ -420,14 +452,14 @@ fun ParlerScreen(
                             Surface(
                                 onClick = {
                                     launchWithMicPermission(interactiveMode = true) {
-                                        onSetInteractiveVoiceOpen(true)
-                                        onToggleHandsFree(true)
+                                        onOpenLiveMode()
                                     }
                                 },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier
                                     .size(124.dp)
+                                    .scale(if (isVoiceActive) livePulseScale else 1f)
                                     .testTag("minimalist_voice_orb"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -879,8 +911,7 @@ fun ParlerScreen(
                                 }
                                 else -> {
                                     launchWithMicPermission(interactiveMode = true) {
-                                        onSetInteractiveVoiceOpen(true)
-                                        onToggleHandsFree(true)
+                                        onOpenLiveMode()
                                     }
                                 }
                             }
@@ -896,6 +927,7 @@ fun ParlerScreen(
                         },
                         modifier = Modifier
                             .size(48.dp)
+                            .scale(if (isBusy || voiceState.isListening) livePulseScale else 1f)
                             .testTag("big_voice_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -925,30 +957,36 @@ fun ParlerScreen(
             exit = fadeOut(),
         ) {
             val lastMemoReply = journalEntries.lastOrNull { it.speaker == "MEMO" }?.text ?: ephemeralReply
+            val engineBadge = when (llmState) {
+                is LlmEngineState.Ready -> "${llmState.modelName} · ${voiceState.activeSttModeLabel}"
+                is LlmEngineState.Loading -> if (isArabic) "جاري تحميل النموذج…" else "Chargement du modèle…"
+                else -> voiceState.activeSttModeLabel
+            }
             InteractiveVoiceOverlay(
                 assistantName = assistantName,
                 voiceState = voiceState,
                 isGenerating = isGenerating,
                 streamingReply = streamingReply,
                 lastReply = lastMemoReply,
+                lastUserTranscript = lastLiveUserText,
+                engineBadgeLabel = engineBadge,
+                isPaused = isLivePaused,
                 handsFreeEnabled = handsFreeEnabled,
                 bargeInAutoEnabled = bargeInAutoEnabled,
                 isArabic = isArabic,
                 onToggleHandsFree = onToggleHandsFree,
                 onToggleAutoBargeIn = onToggleAutoBargeIn,
+                onTogglePause = onToggleLivePause,
                 onTapOrb = {
                     when {
-                        isGenerating -> onInterruptSpeakingAndListen()
-                        voiceState.isSpeaking -> onInterruptSpeakingAndListen()
-                        voiceState.isListening -> onStopListening()
+                        isGenerating || voiceState.isSpeaking -> onInterruptSpeakingAndListen()
+                        isLivePaused -> onToggleLivePause()
+                        voiceState.isListening -> onToggleLivePause()
                         else -> launchWithMicPermission(interactiveMode = true) { onStartListening() }
                     }
                 },
                 onOpenVoiceLibrary = { showVoiceLibrary = true },
-                onClose = {
-                    onSetInteractiveVoiceOpen(false)
-                    onStopListening()
-                },
+                onClose = onCloseLiveMode,
             )
         }
     }

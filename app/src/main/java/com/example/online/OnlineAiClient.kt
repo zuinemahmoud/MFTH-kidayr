@@ -22,6 +22,40 @@ data class CascadeResult(
 object OnlineAiClient {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 25_000
+    private const val MAX_AUDIO_BYTES = 15L * 1024L * 1024L
+    private const val MAX_OUTPUT_TOKENS = 384
+    private const val USER_AGENT = "MemoAndroidApp/1.0"
+
+    private fun readErrorSnippet(conn: HttpURLConnection): String {
+        val raw = runCatching {
+            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull().orEmpty().trim()
+        if (raw.isEmpty()) return ""
+        val parsed = runCatching {
+            val obj = JSONObject(raw)
+            obj.optJSONObject("error")?.optString("message").orEmpty()
+                .ifBlank { obj.optString("message").orEmpty() }
+        }.getOrDefault("")
+        return (parsed.ifBlank { raw }).replace(Regex("\\s+"), " ").take(140)
+    }
+
+    private fun formatHttpError(conn: HttpURLConnection, code: Int): String {
+        val base = when (code) {
+            401, 403 -> "autorisation refusée ($code) — vérifie ta clé API"
+            429 -> "quota dépassé (429)"
+            else -> "HTTP $code"
+        }
+        val detail = readErrorSnippet(conn)
+        return if (detail.isNotEmpty()) "$base : $detail" else base
+    }
+
+    private fun formatNetworkError(e: Exception): String = when (e) {
+        is java.net.UnknownHostException -> "hors ligne ou domaine inaccessible"
+        is java.net.SocketTimeoutException -> "délai dépassé"
+        is java.net.ConnectException -> "connexion impossible"
+        is javax.net.ssl.SSLException -> "certificat/autorité SSL invalide (vérifie la date et l’heure)"
+        else -> e.localizedMessage ?: "erreur réseau"
+    }
 
     /**
      * Tries each enabled provider in strict priority order.
@@ -78,12 +112,14 @@ object OnlineAiClient {
                         .put(JSONObject().put("role", "user").put("content", userPrompt))
                 )
                 .put("temperature", 0.4)
+                .put("max_tokens", MAX_OUTPUT_TOKENS)
 
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer ${provider.apiKey.trim()}")
             }
@@ -91,8 +127,7 @@ object OnlineAiClient {
 
             val code = conn.responseCode
             if (code !in 200..299) {
-                val label = if (code == 429) "quota dépassé (429)" else "HTTP $code"
-                return Result.failure(IllegalStateException(label))
+                return Result.failure(IllegalStateException(formatHttpError(conn, code)))
             }
 
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -103,7 +138,7 @@ object OnlineAiClient {
                 .optString("content", "")
             Result.success(text)
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatNetworkError(e), e))
         } finally {
             conn?.disconnect()
         }
@@ -137,11 +172,19 @@ object OnlineAiClient {
                     )
                 )
 
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.4)
+                        .put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+                )
+
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("x-goog-api-key", provider.apiKey.trim())
             }
@@ -149,8 +192,7 @@ object OnlineAiClient {
 
             val code = conn.responseCode
             if (code !in 200..299) {
-                val label = if (code == 429) "quota dépassé (429)" else "HTTP $code"
-                return Result.failure(IllegalStateException(label))
+                return Result.failure(IllegalStateException(formatHttpError(conn, code)))
             }
 
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -163,7 +205,7 @@ object OnlineAiClient {
                 .optString("text", "")
             Result.success(text)
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatNetworkError(e), e))
         } finally {
             conn?.disconnect()
         }
@@ -183,7 +225,9 @@ object OnlineAiClient {
         }
         for (provider in candidates) {
             val base = provider.baseUrl.trim().trimEnd('/')
+            if (!base.startsWith("https://") && !base.startsWith("http://")) continue
             val endpoint = "$base/audio/speech"
+            val tmpFile = File(outputFile.parentFile ?: outputFile.absoluteFile.parentFile, "${outputFile.name}.tmp")
             var conn: HttpURLConnection? = null
             try {
                 val body = JSONObject()
@@ -195,19 +239,28 @@ object OnlineAiClient {
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     doOutput = true
+                    setRequestProperty("User-Agent", USER_AGENT)
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Authorization", "Bearer ${provider.apiKey.trim()}")
                 }
                 conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
                 if (conn.responseCode in 200..299) {
                     conn.inputStream.use { input ->
-                        outputFile.outputStream().use { out -> input.copyTo(out) }
+                        tmpFile.outputStream().use { out -> input.copyTo(out) }
                     }
-                    return@withContext Result.success(provider.name)
+                    if (tmpFile.exists() && tmpFile.length() > 0L) {
+                        if (outputFile.exists()) outputFile.delete()
+                        if (!tmpFile.renameTo(outputFile)) {
+                            tmpFile.copyTo(outputFile, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        return@withContext Result.success(provider.name)
+                    }
                 }
             } catch (_: Exception) {
                 // Fall through to next provider
             } finally {
+                if (tmpFile.exists()) tmpFile.delete()
                 conn?.disconnect()
             }
         }
@@ -243,6 +296,9 @@ object OnlineAiClient {
         val base = provider.baseUrl.trim().trimEnd('/')
         val endpoint = "$base/audio/transcriptions"
         val boundary = "----MemoBoundary${System.currentTimeMillis()}"
+        if (!audioFile.exists() || audioFile.length() == 0L || audioFile.length() > MAX_AUDIO_BYTES) {
+            return Result.failure(IllegalArgumentException("Fichier audio vide ou trop volumineux"))
+        }
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -250,29 +306,32 @@ object OnlineAiClient {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 setRequestProperty("Authorization", "Bearer ${provider.apiKey.trim()}")
             }
             DataOutputStream(conn.outputStream).use { out ->
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
-                out.writeBytes("${provider.sttModelName.trim()}\r\n")
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n$langCode\r\n")
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\n")
-                out.writeBytes("Content-Type: audio/mp4\r\n\r\n")
+                fun writeUtf8(s: String) = out.write(s.toByteArray(Charsets.UTF_8))
+                writeUtf8("--$boundary\r\n")
+                writeUtf8("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
+                writeUtf8("${provider.sttModelName.trim()}\r\n")
+                writeUtf8("--$boundary\r\n")
+                writeUtf8("Content-Disposition: form-data; name=\"language\"\r\n\r\n$langCode\r\n")
+                writeUtf8("--$boundary\r\n")
+                writeUtf8("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\n")
+                writeUtf8("Content-Type: audio/mp4\r\n\r\n")
                 audioFile.inputStream().use { it.copyTo(out) }
-                out.writeBytes("\r\n--$boundary--\r\n")
+                writeUtf8("\r\n--$boundary--\r\n")
                 out.flush()
             }
-            if (conn.responseCode !in 200..299) {
-                return Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return Result.failure(IllegalStateException(formatHttpError(conn, code)))
             }
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             Result.success(JSONObject(raw).optString("text", ""))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatNetworkError(e), e))
         } finally {
             conn?.disconnect()
         }
@@ -288,6 +347,9 @@ object OnlineAiClient {
         val base = provider.baseUrl.trim().ifEmpty { "https://generativelanguage.googleapis.com/v1beta" }.trimEnd('/')
         val model = provider.sttModelName.trim().removePrefix("models/")
         val endpoint = "$base/models/$model:generateContent"
+        if (!audioFile.exists() || audioFile.length() == 0L || audioFile.length() > MAX_AUDIO_BYTES) {
+            return Result.failure(IllegalArgumentException("Fichier audio vide ou trop volumineux"))
+        }
         var conn: HttpURLConnection? = null
         return try {
             val b64 = android.util.Base64.encodeToString(audioFile.readBytes(), android.util.Base64.NO_WRAP)
@@ -312,12 +374,14 @@ object OnlineAiClient {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("x-goog-api-key", provider.apiKey.trim())
             }
             conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
-            if (conn.responseCode !in 200..299) {
-                return Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return Result.failure(IllegalStateException(formatHttpError(conn, code)))
             }
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val text = JSONObject(raw)
@@ -326,7 +390,7 @@ object OnlineAiClient {
                 .getJSONObject(0).optString("text", "")
             Result.success(text)
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatNetworkError(e), e))
         } finally {
             conn?.disconnect()
         }

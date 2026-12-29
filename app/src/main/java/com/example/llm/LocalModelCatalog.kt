@@ -30,8 +30,8 @@ object LocalModelCatalog {
             downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
             approxSizeLabel = "~2,3 Go",
             minRamGb = 6,
-            summaryFr = "Idéal si ton téléphone a 6 Go de RAM ou plus. Meilleure compréhension en français.",
-            mayRequireHfToken = true,
+            summaryFr = "Public (sans jeton). Idéal avec 6 Go de RAM ou plus, meilleure compréhension en français.",
+            mayRequireHfToken = false,
         ),
         LocalModelSpec(
             id = "gemma-3-1b",
@@ -40,7 +40,7 @@ object LocalModelCatalog {
             downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
             approxSizeLabel = "~550 Mo",
             minRamGb = 4,
-            summaryFr = "Léger et équilibré pour moins de 6 Go de RAM. Licence Gemma sur Hugging Face parfois requise.",
+            summaryFr = "Léger et équilibré (4 Go+ RAM). Nécessite d’accepter la licence Gemma + jeton Hugging Face.",
             mayRequireHfToken = true,
         ),
         LocalModelSpec(

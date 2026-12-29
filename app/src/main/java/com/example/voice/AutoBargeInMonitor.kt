@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 /**
@@ -20,6 +21,7 @@ class AutoBargeInMonitor(
 ) {
     private val running = AtomicBoolean(false)
     private val triggered = AtomicBoolean(false)
+    private val sessionSeq = AtomicInteger(0)
     @Volatile private var workerThread: Thread? = null
     @Volatile private var audioRecord: AudioRecord? = null
 
@@ -36,13 +38,14 @@ class AutoBargeInMonitor(
             return
         }
         stop()
+        val mySession = sessionSeq.incrementAndGet()
         triggered.set(false)
         running.set(true)
 
         val clamped = sensitivity.coerceIn(0.2f, 1.0f)
         // Higher sensitivity => lower multiplier above noise floor & lower minimum RMS
-        val ratioThreshold = (3.4f - clamped * 1.9f).coerceIn(1.5f, 3.0f)
-        val minAbsoluteRms = (1450.0 - clamped * 850.0).coerceIn(550.0, 1450.0)
+        val ratioThreshold = (3.6f - clamped * 1.9f).coerceIn(1.6f, 3.2f)
+        val minAbsoluteRms = (1600.0 - clamped * 850.0).coerceIn(650.0, 1600.0)
 
         val thread = Thread({
             val sampleRate = 16000
@@ -68,12 +71,18 @@ class AutoBargeInMonitor(
 
                 var calibrationFrames = 0
                 var baselineSum = 0.0
-                var baselineRms = 400.0
+                var baselineRms = 420.0
                 var consecutiveSpikes = 0
-                val maxCalibrationFrames = 7 // ~280ms to adapt to speaker echo floor
+                val maxCalibrationFrames = 9 // ~360ms to adapt to speaker echo floor
 
-                while (running.get() && !Thread.currentThread().isInterrupted) {
+                while (running.get() && sessionSeq.get() == mySession && !Thread.currentThread().isInterrupted) {
                     val read = record.read(buffer, 0, buffer.size)
+                    if (read == AudioRecord.ERROR_INVALID_OPERATION ||
+                        read == AudioRecord.ERROR_BAD_VALUE ||
+                        read == AudioRecord.ERROR_DEAD_OBJECT
+                    ) {
+                        break
+                    }
                     if (read <= 0) continue
 
                     var sumSq = 0.0
@@ -95,15 +104,15 @@ class AutoBargeInMonitor(
                     val threshold = maxOf(minAbsoluteRms, baselineRms * ratioThreshold)
                     if (rms > threshold) {
                         consecutiveSpikes++
-                        if (consecutiveSpikes >= 3 && triggered.compareAndSet(false, true)) {
+                        if (consecutiveSpikes >= 4 && sessionSeq.get() == mySession && triggered.compareAndSet(false, true)) {
                             running.set(false)
                             onSpeechDetected()
                             break
                         }
                     } else {
                         consecutiveSpikes = 0
-                        // Slowly track ambient drift downward or gently upward
-                        baselineRms = baselineRms * 0.96 + rms * 0.04
+                        // Slowly track ambient drift while capping upward spike drift
+                        baselineRms = (baselineRms * 0.96 + rms * 0.04).coerceIn(200.0, 2800.0)
                     }
                 }
             } catch (_: Throwable) {
@@ -127,6 +136,15 @@ class AutoBargeInMonitor(
     }
 
     fun stop() {
+        stopInternal(waitMs = 0L)
+    }
+
+    fun stopAndWait(timeoutMs: Long = 160L) {
+        stopInternal(waitMs = timeoutMs)
+    }
+
+    private fun stopInternal(waitMs: Long) {
+        sessionSeq.incrementAndGet()
         running.set(false)
         val t = workerThread
         workerThread = null
@@ -138,6 +156,9 @@ class AutoBargeInMonitor(
                     rec.stop()
                 }
             }
+        }
+        if (waitMs > 0L && t != null && Thread.currentThread() !== t && t.isAlive) {
+            runCatching { t.join(waitMs) }
         }
     }
 

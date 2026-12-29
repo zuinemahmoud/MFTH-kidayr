@@ -43,11 +43,13 @@ import com.example.llm.LlmEngineState
 import com.example.llm.LocalModelCatalog
 import com.example.llm.LocalModelSpec
 import com.example.llm.RamAdvice
+import com.example.online.NetworkUtils
 import com.example.online.OnlineAiClient
 import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
 import com.example.voice.OfflinePackStatus
 import com.example.voice.SentenceStreamBuffer
+import com.example.voice.SttErrorKind
 import com.example.voice.TtsVoiceItem
 import com.example.voice.VoiceManager
 import com.example.voice.VoiceUiState
@@ -57,18 +59,21 @@ import kotlinx.coroutines.delay
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MemoViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MemoApplication
     private val repo = app.container.repository
@@ -168,10 +173,20 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     private val _isInteractiveVoiceOpen = MutableStateFlow(false)
     val isInteractiveVoiceOpen: StateFlow<Boolean> = _isInteractiveVoiceOpen.asStateFlow()
 
+    private val _isLivePaused = MutableStateFlow(false)
+    val isLivePaused: StateFlow<Boolean> = _isLivePaused.asStateFlow()
+
+    private val _lastLiveUserText = MutableStateFlow("")
+    val lastLiveUserText: StateFlow<String> = _lastLiveUserText.asStateFlow()
+
+    private var liveRestartJob: Job? = null
+    private var consecutiveLiveSilences: Int = 0
+    private var consecutiveLiveBusyRetries: Int = 0
+
     val filteredNotes: StateFlow<List<MemoNoteEntity>> = combine(
-        _searchQuery,
+        _searchQuery.debounce(120L).distinctUntilChanged(),
         _selectedCategory,
-        settings.map { it.semanticSearchEnabled },
+        settings.map { it.semanticSearchEnabled }.distinctUntilChanged(),
     ) { q, cat, semantic ->
         Triple(q, cat, semantic)
     }.flatMapLatest { (query, category, semantic) ->
@@ -196,6 +211,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         voiceManager.onBargeInDetected = {
             if (isAppInForeground &&
+                !_isLivePaused.value &&
                 (settings.value.handsFreeEnabled || _isInteractiveVoiceOpen.value) &&
                 !isHandsFreeListeningSuspendedByUser
             ) {
@@ -204,20 +220,46 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         voiceManager.onSpeakingFinished = {
             val shouldContinue = isAppInForeground &&
+                !_isLivePaused.value &&
                 (settings.value.handsFreeEnabled || _isInteractiveVoiceOpen.value) &&
                 !isHandsFreeListeningSuspendedByUser &&
                 !_isGenerating.value
             if (shouldContinue) {
-                viewModelScope.launch {
-                    delay(240L)
-                    if (isAppInForeground &&
-                        (settings.value.handsFreeEnabled || _isInteractiveVoiceOpen.value) &&
-                        !isHandsFreeListeningSuspendedByUser &&
-                        !voiceState.value.isSpeaking &&
-                        !_isGenerating.value
-                    ) {
-                        startVoiceInput()
+                scheduleLiveResume(delayMs = 360L)
+            }
+        }
+        voiceManager.onSttError = { kind, _, _ ->
+            if (isAppInForeground &&
+                !_isLivePaused.value &&
+                !isHandsFreeListeningSuspendedByUser &&
+                (_isInteractiveVoiceOpen.value || settings.value.handsFreeEnabled)
+            ) {
+                when (kind) {
+                    SttErrorKind.SILENCE -> {
+                        consecutiveLiveSilences++
+                        if (consecutiveLiveSilences <= 4) {
+                            scheduleLiveResume(delayMs = 450L)
+                        } else if (_isInteractiveVoiceOpen.value) {
+                            _isLivePaused.value = true
+                            voiceManager.clearStatusMessage()
+                        }
                     }
+                    SttErrorKind.BUSY_OR_AUDIO -> {
+                        if (consecutiveLiveBusyRetries < 2) {
+                            consecutiveLiveBusyRetries++
+                            scheduleLiveResume(delayMs = 550L)
+                        }
+                    }
+                    SttErrorKind.NETWORK -> {
+                        if (voskState.value.isInstalled && !voskState.value.isListening) {
+                            AppDiagnostics.log("STT", "Bascule auto vers Vosk hors ligne (réseau coupé)")
+                            viewModelScope.launch {
+                                val ok = voskManager.startListening()
+                                if (ok) voiceManager.clearStatusMessage()
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -261,8 +303,36 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         _feedbackMessage.value = null
     }
 
+    private fun scheduleLiveResume(delayMs: Long) {
+        liveRestartJob?.cancel()
+        liveRestartJob = viewModelScope.launch {
+            delay(delayMs)
+            if (isAppInForeground &&
+                !_isLivePaused.value &&
+                (_isInteractiveVoiceOpen.value || settings.value.handsFreeEnabled) &&
+                !isHandsFreeListeningSuspendedByUser &&
+                !voiceState.value.isSpeaking &&
+                !voiceState.value.isListening &&
+                !voskState.value.isListening &&
+                !_isGenerating.value
+            ) {
+                startVoiceInput()
+            }
+        }
+    }
+
+    private fun speakReply(text: String) {
+        if (voiceManager.isTtsUsable()) {
+            voiceManager.speak(text)
+        } else if (_isInteractiveVoiceOpen.value && !_isLivePaused.value && !isHandsFreeListeningSuspendedByUser) {
+            scheduleLiveResume(delayMs = 1100L)
+        }
+    }
+
     fun startVoiceInput() {
+        liveRestartJob?.cancel()
         isHandsFreeListeningSuspendedByUser = false
+        _isLivePaused.value = false
         stopGeneration()
         voiceManager.stopSpeaking()
         onlineAudio.stopPlayback()
@@ -333,6 +403,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForegroundChanged(inForeground: Boolean) {
         isAppInForeground = inForeground
         if (!inForeground) {
+            liveRestartJob?.cancel()
             // Stop mic whenever app leaves the screen ("tant que l'app est à l'écran")
             if (voskState.value.isListening) voskManager.stopListening()
             if (voiceState.value.isListening) voiceManager.stopListening()
@@ -370,18 +441,67 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setInteractiveVoiceOpen(open: Boolean) {
-        _isInteractiveVoiceOpen.value = open
+    fun openLiveMode() {
+        liveRestartJob?.cancel()
+        consecutiveLiveSilences = 0
+        consecutiveLiveBusyRetries = 0
+        _isLivePaused.value = false
+        isHandsFreeListeningSuspendedByUser = false
+        _isInteractiveVoiceOpen.value = true
+        voiceManager.setLiveModeActive(true)
+        voiceManager.clearStatusMessage()
         val s = settings.value
         voiceManager.updateBargeInSettings(
             enabled = s.bargeInAutoEnabled,
             sensitivity = s.bargeInSensitivity,
-            allowActive = s.handsFreeEnabled || open,
+            allowActive = true,
         )
-        if (!open) {
-            isHandsFreeListeningSuspendedByUser = true
-        } else {
+        startVoiceInput()
+    }
+
+    fun closeLiveMode() {
+        liveRestartJob?.cancel()
+        consecutiveLiveSilences = 0
+        consecutiveLiveBusyRetries = 0
+        _isLivePaused.value = false
+        isHandsFreeListeningSuspendedByUser = true
+        _isInteractiveVoiceOpen.value = false
+        voiceManager.setLiveModeActive(false)
+        stopGeneration()
+        stopVoiceInput()
+        val s = settings.value
+        voiceManager.updateBargeInSettings(
+            enabled = s.bargeInAutoEnabled,
+            sensitivity = s.bargeInSensitivity,
+            allowActive = s.handsFreeEnabled,
+        )
+    }
+
+    fun toggleLivePause() {
+        if (_isLivePaused.value) {
+            _isLivePaused.value = false
             isHandsFreeListeningSuspendedByUser = false
+            consecutiveLiveSilences = 0
+            consecutiveLiveBusyRetries = 0
+            voiceManager.clearStatusMessage()
+            startVoiceInput()
+        } else {
+            liveRestartJob?.cancel()
+            _isLivePaused.value = true
+            isHandsFreeListeningSuspendedByUser = true
+            stopGeneration()
+            if (voskState.value.isListening) voskManager.stopListening()
+            voiceManager.stopListening()
+            voiceManager.stopSpeaking()
+            voiceManager.clearStatusMessage()
+        }
+    }
+
+    fun setInteractiveVoiceOpen(open: Boolean) {
+        if (open) {
+            if (!_isInteractiveVoiceOpen.value) openLiveMode()
+        } else {
+            closeLiveMode()
         }
     }
 
@@ -411,6 +531,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     fun submitUserMessage(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        liveRestartJob?.cancel()
+        consecutiveLiveSilences = 0
+        consecutiveLiveBusyRetries = 0
+        _lastLiveUserText.value = text
         lastTurnStartMs = System.currentTimeMillis()
         // Interrupt any ongoing reply before handling the new input.
         if (_isGenerating.value) stopGeneration()
@@ -432,11 +556,15 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     ProposalReplyResult.Rejected -> {
                         _saveProposal.value = null
                         if (currentSettings.journalEnabled) {
-                            repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                            appendUserJournal(text, source = "Local")
                         }
-                        val msg = "D’accord, je ne le garde pas."
+                        val msg = if (currentSettings.appLanguage.startsWith("ar")) {
+                            "حسناً، لن أحفظها."
+                        } else {
+                            "D’accord, je ne le garde pas."
+                        }
                         recordMemoReply(msg, "Local", null, false, currentSettings.journalEnabled)
-                        voiceManager.speak(msg)
+                        speakReply(msg)
                         return@launch
                     }
                     is ProposalReplyResult.Corrected -> {
@@ -444,14 +572,14 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                             it.startsWith("oui") || it.startsWith("ok")
                         }
                         if (currentSettings.journalEnabled) {
-                            repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                            appendUserJournal(text, source = "Local")
                         }
                         if (autoConfirmed) {
                             saveProposalAsNote(interpreted.updated, currentSettings.journalEnabled, userText = null)
                         } else {
                             _saveProposal.value = interpreted.updated
                             recordMemoReply(interpreted.feedbackFr, "Local", null, false, currentSettings.journalEnabled)
-                            voiceManager.speak(interpreted.feedbackFr)
+                            speakReply(interpreted.feedbackFr)
                         }
                         return@launch
                     }
@@ -469,10 +597,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 val report = MemoryAnalyzer.audit(allNotes)
                 val replyText = buildAuditVoiceReply(report)
                 if (currentSettings.journalEnabled) {
-                    repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                    appendUserJournal(text, source = "Local")
                 }
                 recordMemoReply(replyText, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(replyText)
+                speakReply(replyText)
                 return@launch
             }
 
@@ -505,7 +633,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     appendUserJournal(text, "Local")
                 }
                 recordMemoReply(reply.text, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(reply.text)
+                speakReply(reply.text)
                 _feedbackMessage.value = if (isAr) "تم تغيير اسمي إلى $newName !" else "Je m’appelle désormais $newName !"
                 return@launch
             }
@@ -515,42 +643,42 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 val (_, feedback) = DeviceActionHelper.setTimer(app, reply.timerSeconds, reply.timerLabel, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
                 recordMemoReply(feedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(feedback)
+                speakReply(feedback)
                 return@launch
             }
             if (reply.alarmHour != null && reply.alarmMinute != null) {
                 val (_, feedback) = DeviceActionHelper.setAlarm(app, reply.alarmHour, reply.alarmMinute, reply.alarmLabel, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
                 recordMemoReply(feedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(feedback)
+                speakReply(feedback)
                 return@launch
             }
             if (reply.shareText != null) {
                 val (_, feedback) = DeviceActionHelper.shareText(app, reply.shareText, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
                 recordMemoReply(feedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(feedback)
+                speakReply(feedback)
                 return@launch
             }
             if (reply.smsTarget != null) {
                 val (_, feedback) = DeviceActionHelper.openSms(app, reply.smsTarget, reply.smsBody, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
                 recordMemoReply(feedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(feedback)
+                speakReply(feedback)
                 return@launch
             }
             if (reply.dialTarget != null) {
                 val (_, feedback) = DeviceActionHelper.openDialer(app, reply.dialTarget, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
                 recordMemoReply(feedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(feedback)
+                speakReply(feedback)
                 return@launch
             }
             if (reply.checklistItemsToAdd != null) {
                 val noteId = appendItemsToShoppingChecklist(reply.checklistItemsToAdd, isAr)
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local", linkedNoteId = noteId)
                 recordMemoReply(reply.text, "Local", noteId, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(reply.text)
+                speakReply(reply.text)
                 return@launch
             }
 
@@ -561,7 +689,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     appendUserJournal(text, "Local")
                 }
                 recordMemoReply(launchFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(launchFeedback)
+                speakReply(launchFeedback)
                 return@launch
             }
 
@@ -572,7 +700,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     appendUserJournal(text, "Local")
                 }
                 recordMemoReply(searchFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(searchFeedback)
+                speakReply(searchFeedback)
                 return@launch
             }
 
@@ -610,16 +738,20 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 val reminderPart = smartProposal.formattedReminderFr?.let { " avec rappel $it" }.orEmpty()
                 val askText = "Tu veux que je le garde ? Je propose le titre « ${smartProposal.title} » dans ${smartProposal.category}$reminderPart. Réponds oui, non, ou indique une correction."
                 if (currentSettings.journalEnabled) {
-                    repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                    appendUserJournal(text, source = "Local")
                 }
                 recordMemoReply(askText, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                voiceManager.speak(askText)
+                speakReply(askText)
                 return@launch
             }
 
-            // 4. Online cascade (ONLY if explicitly enabled, never leaks private notes or private journal exchanges!)
+            // 4. Online cascade (ONLY if explicitly enabled, network is actually reachable, and never leaks private data!)
             val activeOnlineProviders = onlineProviders.value.filter { it.enabled && it.apiKey.isNotBlank() && it.modelName.isNotBlank() }
-            if (!reply.handledByRule && currentSettings.onlineModeEnabled && activeOnlineProviders.isNotEmpty()) {
+            val hasInternet = NetworkUtils.isNetworkAvailable(app)
+            if (!reply.handledByRule && currentSettings.onlineModeEnabled && activeOnlineProviders.isNotEmpty() && !hasInternet) {
+                AppDiagnostics.log("API", "Hors ligne : bascule immédiate vers le mode local", DiagLevel.INFO)
+            }
+            if (!reply.handledByRule && currentSettings.onlineModeEnabled && activeOnlineProviders.isNotEmpty() && hasInternet) {
                 val allNotes = repo.getAllNotesSync()
                 val directMatches = MemoryAnalyzer.selectRelevantNotes(allNotes, effectivePrompt, limit = 6)
                 val touchesPrivate = directMatches.any { it.isPrivate }
@@ -627,12 +759,12 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     _feedbackMessage.value = "Fiche privée détectée : aucune donnée envoyée en ligne."
                 } else {
                     if (currentSettings.journalEnabled) {
-                        repo.addJournalEntry(speaker = "USER", text = text, source = "Local")
+                        appendUserJournal(text, source = "Local")
                     }
                     val safeNotes = allNotes.filter { !it.isPrivate }
                     val safeSummary = MemoryAnalyzer.buildCompactMemoryContext(safeNotes)
                     val safeRelevant = MemoryAnalyzer.selectRelevantNotes(safeNotes, effectivePrompt, limit = 6)
-                    val safeJournal = repo.getAllJournalSync().filter { !it.isPrivate }.takeLast(4)
+                    val safeJournal = repo.getJournalByThreadSync(currentThreadId()).filter { !it.isPrivate }.takeLast(4)
 
                     val memoryBlock = if (safeRelevant.isEmpty()) {
                         "Aucune fiche publique correspondante."
@@ -674,6 +806,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         speakWithOptionalOnlineFallback(cascade.success.text, currentSettings)
                         return@launch
                     } else if (cascade.failureLog.isNotEmpty()) {
+                        cascade.failureLog.forEach { reason ->
+                            AppDiagnostics.log("API", reason, com.example.domain.DiagLevel.WARN)
+                        }
                         _feedbackMessage.value = "API en ligne en échec — bascule vers le mode local."
                     }
                 }
@@ -685,11 +820,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
             if (shouldUseLocalLlm) {
                 if (currentSettings.journalEnabled) {
-                    repo.addJournalEntry(
-                        speaker = "USER",
-                        text = text,
-                        source = "Local",
-                    )
+                    appendUserJournal(text, source = "Local")
                 }
 
                 // Lazy-load the selected model if it was released for low memory or not yet loaded
@@ -704,7 +835,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         _isGenerating.value = false
                         _streamingReply.value = null
                         recordMemoReply(err, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
-                        voiceManager.speak(err)
+                        speakReply(err)
                         return@launch
                     }
                 }
@@ -751,7 +882,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             recordMemoReply(reply.text, reply.source, reply.linkedNoteId, reply.isPrivate, currentSettings.journalEnabled, userPrompt = text)
-            voiceManager.speak(reply.text)
+            speakReply(reply.text)
         }
     }
 
@@ -810,7 +941,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         val allNotes = repo.getAllNotesSync()
         val memorySummary = MemoryAnalyzer.buildCompactMemoryContext(allNotes)
         val relevantNotes = MemoryAnalyzer.selectRelevantNotes(allNotes, userText, limit = 6)
-        val recentTurns = repo.getAllJournalSync().takeLast(4)
+        val recentTurns = repo.getJournalByThreadSync(currentThreadId()).takeLast(4)
 
         val memoryBlock = if (relevantNotes.isEmpty()) {
             "Aucune fiche correspondante trouvée en mémoire."
@@ -876,6 +1007,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 journalEnabled = journalEnabled,
                 userPrompt = originalUserText,
             )
+            if (!voiceManager.isTtsUsable() && _isInteractiveVoiceOpen.value && !_isLivePaused.value && !isHandsFreeListeningSuspendedByUser) {
+                scheduleLiveResume(delayMs = 1100L)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -884,6 +1018,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             _isGenerating.value = false
             _streamingReply.value = null
             recordMemoReply(errText, sourceLabel, null, false, journalEnabled, userPrompt = originalUserText)
+            if (_isInteractiveVoiceOpen.value && !_isLivePaused.value && !isHandsFreeListeningSuspendedByUser) {
+                scheduleLiveResume(delayMs = 1300L)
+            }
         }
     }
 
@@ -1123,7 +1260,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         val remSuffix = proposal.formattedReminderFr?.let { " (rappel $it)" }.orEmpty()
         val msg = "C’est gardé dans ${proposal.category} : « ${proposal.title} »$remSuffix."
         if (journalEnabled && !userText.isNullOrBlank()) {
-            repo.addJournalEntry(speaker = "USER", text = userText, source = "Local", linkedNoteId = noteId)
+            appendUserJournal(userText, source = "Local", linkedNoteId = noteId)
         }
         recordMemoReply(msg, "Local", noteId, false, journalEnabled)
         voiceManager.speak(msg)
@@ -1687,6 +1824,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        liveRestartJob?.cancel()
         generationJob?.cancel()
         onlineAudio.release()
         voskManager.release()

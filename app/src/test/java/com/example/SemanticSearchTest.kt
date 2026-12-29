@@ -59,4 +59,19 @@ class SemanticSearchTest {
         )
         assertEquals(2, SemanticSearchEngine.search(notes, "   ").size)
     }
+
+    @Test
+    fun findsArabicNotesAndSynonymsIncludingDefiniteArticle() {
+        val notes = listOf(
+            note(1, "موعد الدكتور", "زيارة طبيب الأسنان يوم الإثنين", "Rendez-vous"),
+            note(2, "قائمة التسوق", "شراء الحليب والخبز والفواكه", "Achats"),
+        )
+        val doctorResults = SemanticSearchEngine.search(notes, "طبيب")
+        assertTrue(doctorResults.isNotEmpty())
+        assertEquals(1L, doctorResults.first().id)
+
+        val milkResults = SemanticSearchEngine.search(notes, "حليب")
+        assertTrue(milkResults.isNotEmpty())
+        assertEquals(2L, milkResults.first().id)
+    }
 }

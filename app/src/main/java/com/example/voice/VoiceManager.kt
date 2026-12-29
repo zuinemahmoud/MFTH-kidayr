@@ -26,8 +26,45 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+
+enum class SttErrorKind {
+    SILENCE,
+    BUSY_OR_AUDIO,
+    NETWORK,
+    LANGUAGE_MISSING,
+    PERMISSION,
+    FATAL,
+}
+
+object SttErrorClassifier {
+    fun classify(errorCode: Int): SttErrorKind = when (errorCode) {
+        SpeechRecognizer.ERROR_NO_MATCH,
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+        -> SttErrorKind.SILENCE
+
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        SpeechRecognizer.ERROR_AUDIO,
+        SpeechRecognizer.ERROR_CLIENT,
+        -> SttErrorKind.BUSY_OR_AUDIO
+
+        SpeechRecognizer.ERROR_NETWORK,
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+        SpeechRecognizer.ERROR_SERVER,
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+        -> SttErrorKind.NETWORK
+
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+        -> SttErrorKind.LANGUAGE_MISSING
+
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> SttErrorKind.PERMISSION
+
+        else -> SttErrorKind.FATAL
+    }
+}
 
 enum class OfflinePackStatus {
     CHECKING,
@@ -77,6 +114,9 @@ data class VoiceUiState(
     val sttPacks: List<SttPackInfo> = defaultSttPacks(),
     val statusMessage: String? = null,
     val autoBargeInActive: Boolean = false,
+    val lastErrorCode: Int? = null,
+    val lastErrorKind: SttErrorKind? = null,
+    val isRetrying: Boolean = false,
 )
 
 private fun defaultSttPacks(): List<SttPackInfo> = listOf(
@@ -101,18 +141,32 @@ class VoiceManager(
     private var preferredVoiceName: String? = null
     private var currentLang: String = "fr"
     private var sttMode: SttEngineMode = SttEngineMode.AUTO
-    private val activeUtterances = AtomicInteger(0)
+    private val pendingUtteranceIds = ConcurrentHashMap.newKeySet<String>()
+    private val speechGeneration = AtomicInteger(0)
+    private val listenSessionSeq = AtomicInteger(0)
     @Volatile private var isReleased: Boolean = false
     private var lastListenStartMs: Long = 0L
     private var retriedNativeFallback: Boolean = false
+    private var retriedOnDeviceFallback: Boolean = false
 
     private val bargeInMonitor = AutoBargeInMonitor(appContext)
     @Volatile private var bargeInAutoEnabled: Boolean = true
     @Volatile private var bargeInSensitivity: Float = 0.65f
     @Volatile private var allowActiveBargeIn: Boolean = false
+    @Volatile private var liveModeActive: Boolean = false
 
     var onSpeakingFinished: (() -> Unit)? = null
     var onBargeInDetected: (() -> Unit)? = null
+    var onSttError: ((SttErrorKind, Int, String) -> Unit)? = null
+
+    fun isTtsUsable(): Boolean = ttsEnabled && _uiState.value.ttsReady && textToSpeech != null
+
+    fun setLiveModeActive(active: Boolean) {
+        liveModeActive = active
+        if (!active) {
+            _uiState.update { it.copy(isRetrying = false) }
+        }
+    }
 
     private val _uiState = MutableStateFlow(VoiceUiState())
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
@@ -213,9 +267,9 @@ class VoiceManager(
         _uiState.update { it.copy(autoBargeInActive = bargeInMonitor.isRunning()) }
     }
 
-    private fun stopBargeInMonitor() {
+    private fun stopBargeInMonitor(waitBriefly: Boolean = false) {
         if (bargeInMonitor.isRunning()) {
-            bargeInMonitor.stop()
+            if (waitBriefly) bargeInMonitor.stopAndWait(160L) else bargeInMonitor.stop()
         }
         _uiState.update { it.copy(autoBargeInActive = false) }
     }
@@ -566,38 +620,46 @@ class VoiceManager(
                 tts.setSpeechRate(speechRate)
                 tts.setPitch(speechPitch)
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    private fun finishUtterance(utteranceId: String?, hadError: Boolean, errorCode: Int? = null) {
+                        val genPrefix = utteranceId?.substringBefore(":")?.toIntOrNull()
+                        if (genPrefix != null && genPrefix != speechGeneration.get()) {
+                            if (utteranceId != null) pendingUtteranceIds.remove(utteranceId)
+                            return
+                        }
+                        if (utteranceId != null) {
+                            pendingUtteranceIds.remove(utteranceId)
+                        } else if (hadError) {
+                            pendingUtteranceIds.clear()
+                        }
+                        if (pendingUtteranceIds.isEmpty() && !isReleased) {
+                            stopBargeInMonitor(waitBriefly = false)
+                            _uiState.update { it.copy(isSpeaking = false) }
+                            onSpeakingFinished?.invoke()
+                        }
+                        if (hadError) {
+                            val codeSuffix = errorCode?.let { " (code $it)" }.orEmpty()
+                            AppDiagnostics.log("TTS", "Erreur lecture TTS$codeSuffix", DiagLevel.ERROR)
+                        }
+                    }
+
                     override fun onStart(utteranceId: String?) {
-                        activeUtterances.incrementAndGet()
+                        val genPrefix = utteranceId?.substringBefore(":")?.toIntOrNull()
+                        if (genPrefix != null && genPrefix != speechGeneration.get()) return
                         _uiState.update { it.copy(isSpeaking = true) }
                         startBargeInIfAllowed()
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
-                        if (rem == 0) {
-                            stopBargeInMonitor()
-                            _uiState.update { it.copy(isSpeaking = false) }
-                            onSpeakingFinished?.invoke()
-                        }
+                        finishUtterance(utteranceId, hadError = false)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
-                        if (rem == 0) {
-                            stopBargeInMonitor()
-                            _uiState.update { it.copy(isSpeaking = false) }
-                        }
-                        AppDiagnostics.log("TTS", "Erreur lecture TTS", DiagLevel.ERROR)
+                        finishUtterance(utteranceId, hadError = true)
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
-                        if (rem == 0) {
-                            stopBargeInMonitor()
-                            _uiState.update { it.copy(isSpeaking = false) }
-                        }
-                        AppDiagnostics.log("TTS", "Erreur lecture TTS (code $errorCode)", DiagLevel.ERROR)
+                        finishUtterance(utteranceId, hadError = true, errorCode = errorCode)
                     }
                 })
                 applyBestVoiceForLanguage(lang, initElapsed)
@@ -711,19 +773,25 @@ class VoiceManager(
     fun startListening() {
         stopSpeaking()
         retriedNativeFallback = false
-        startListeningInternal(forceSystemNative = false)
+        retriedOnDeviceFallback = false
+        startListeningInternal(forceSystemNative = false, forceOnDevice = false)
     }
 
-    private fun startListeningInternal(forceSystemNative: Boolean) {
+    private fun startListeningInternal(forceSystemNative: Boolean, forceOnDevice: Boolean = false) {
         val isAr = currentLang == "ar"
         val localeStr = if (isAr) "ar-SA" else "fr-FR"
         val state = _uiState.value
+        val onlineAvailable = com.example.online.NetworkUtils.isNetworkAvailable(appContext)
 
-        val useOnDevice = !forceSystemNative && when (sttMode) {
-            SttEngineMode.ANDROID_OFFLINE -> state.onDeviceSttAvailable
-            SttEngineMode.ANDROID_NATIVE -> false
-            SttEngineMode.AUTO -> state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
-            SttEngineMode.VOSK -> state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
+        val useOnDevice = when {
+            forceOnDevice -> state.onDeviceSttAvailable
+            forceSystemNative -> false
+            else -> when (sttMode) {
+                SttEngineMode.ANDROID_OFFLINE -> state.onDeviceSttAvailable
+                SttEngineMode.ANDROID_NATIVE -> !onlineAvailable && state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
+                SttEngineMode.AUTO -> state.onDeviceSttAvailable && (state.frenchPackStatus == OfflinePackStatus.READY || !onlineAvailable)
+                SttEngineMode.VOSK -> state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
+            }
         }
 
         if (!useOnDevice && !state.nativeSttAvailable) {
@@ -732,17 +800,35 @@ class VoiceManager(
             } else {
                 "Reconnaissance vocale Android indisponible sur cet appareil. Utilise le clavier."
             }
-            _uiState.update { it.copy(statusMessage = msg) }
+            _uiState.update {
+                it.copy(
+                    statusMessage = msg,
+                    lastErrorCode = null,
+                    lastErrorKind = SttErrorKind.FATAL,
+                    isRetrying = false,
+                )
+            }
             AppDiagnostics.log("STT", msg, DiagLevel.ERROR)
+            onSttError?.invoke(SttErrorKind.FATAL, -1, msg)
             return
         }
 
         runOnMain {
+            // Guarantee barge-in AudioRecord has completely released the microphone before starting STT
+            stopBargeInMonitor(waitBriefly = true)
+            val mySession = listenSessionSeq.incrementAndGet()
             destroyRecognizerOnly()
             lastListenStartMs = System.currentTimeMillis()
 
             val modeLabel = if (useOnDevice) "Android Hors ligne" else "Android Natif"
-            _uiState.update { it.copy(activeSttModeLabel = modeLabel) }
+            _uiState.update {
+                it.copy(
+                    activeSttModeLabel = modeLabel,
+                    lastErrorCode = null,
+                    lastErrorKind = null,
+                    isRetrying = false,
+                )
+            }
             AppDiagnostics.updateSttEngine(modeLabel)
 
             try {
@@ -752,40 +838,66 @@ class VoiceManager(
                     SpeechRecognizer.createSpeechRecognizer(appContext)
                 }
                 recognizer.setRecognitionListener(object : RecognitionListener {
+                    private fun isCurrentSession(): Boolean = !isReleased && listenSessionSeq.get() == mySession
+
                     override fun onReadyForSpeech(params: Bundle?) {
+                        if (!isCurrentSession()) return
                         val readyMs = System.currentTimeMillis() - lastListenStartMs
                         AppDiagnostics.log("STT", "Micro prêt ($modeLabel) en ${readyMs}ms")
                         _uiState.update {
-                            it.copy(isListening = true, partialTranscript = "", statusMessage = null)
+                            it.copy(
+                                isListening = true,
+                                partialTranscript = "",
+                                statusMessage = null,
+                                lastErrorCode = null,
+                                lastErrorKind = null,
+                                isRetrying = false,
+                            )
                         }
                     }
 
                     override fun onBeginningOfSpeech() {}
 
                     override fun onRmsChanged(rmsdB: Float) {
+                        if (!isCurrentSession()) return
                         _uiState.update { it.copy(rmsDb = rmsdB.coerceIn(-2f, 12f)) }
                     }
 
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
+                        if (!isCurrentSession()) return
                         _uiState.update { it.copy(isListening = false, rmsDb = 0f) }
                     }
 
                     override fun onError(error: Int) {
-                        AppDiagnostics.log("STT", "Erreur écoute ($modeLabel): code $error", DiagLevel.WARN)
+                        if (!isCurrentSession()) return
+                        val kind = SttErrorClassifier.classify(error)
+                        AppDiagnostics.log("STT", "Erreur écoute ($modeLabel): code $error ($kind)", DiagLevel.WARN)
+
+                        // Auto-fallback Native -> On-Device on network/server failure
+                        val shouldFallbackToOnDevice = !useOnDevice &&
+                            !retriedOnDeviceFallback &&
+                            state.onDeviceSttAvailable &&
+                            kind == SttErrorKind.NETWORK
+                        if (shouldFallbackToOnDevice) {
+                            retriedOnDeviceFallback = true
+                            AppDiagnostics.log("STT", "Réseau absent : bascule auto vers Android Hors ligne", DiagLevel.INFO)
+                            startListeningInternal(forceSystemNative = false, forceOnDevice = true)
+                            return
+                        }
+
+                        // Auto-fallback On-Device -> Native on missing language pack (only if online)
                         val shouldFallbackToSystem = useOnDevice &&
                             !retriedNativeFallback &&
                             sttMode == SttEngineMode.AUTO &&
                             state.nativeSttAvailable &&
-                            (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-                                error == SpeechRecognizer.ERROR_CLIENT)
-
+                            com.example.online.NetworkUtils.isNetworkAvailable(appContext) &&
+                            (kind == SttErrorKind.LANGUAGE_MISSING || error == SpeechRecognizer.ERROR_CLIENT)
                         if (shouldFallbackToSystem) {
                             retriedNativeFallback = true
                             AppDiagnostics.log("STT", "Bascule instantanée vers Android Natif", DiagLevel.INFO)
-                            startListeningInternal(forceSystemNative = true)
+                            startListeningInternal(forceSystemNative = true, forceOnDevice = false)
                             return
                         }
 
@@ -794,7 +906,13 @@ class VoiceManager(
                                 SpeechRecognizer.ERROR_NO_MATCH -> "لم أفهم جيداً، حاول التكرار."
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "لم يتم اكتشاف أي صوت."
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "إذن الميكروفون مفقود."
-                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "الميكروفون مشغول لحظة، حاول مجدداً."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "الميكروفون مشغول لحظة، أعيد المحاولة…"
+                                SpeechRecognizer.ERROR_AUDIO -> "تعذر الوصول إلى الميكروفون مؤقتاً."
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                                SpeechRecognizer.ERROR_SERVER,
+                                SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                                -> "الشبكة منقطعة. ثبّت حزمة الصوت دون إنترنت أو Vosk."
                                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
                                 -> "حزمة الصوت غير مثبتة. ثبّتها من مكتبة الأصوات."
@@ -805,31 +923,61 @@ class VoiceManager(
                                 SpeechRecognizer.ERROR_NO_MATCH -> "Je n’ai pas saisi, essaie de répéter."
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aucune voix détectée."
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Autorisation micro manquante."
-                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micro occupé, réessaie dans un instant."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micro occupé, nouvelle tentative…"
+                                SpeechRecognizer.ERROR_AUDIO -> "Micro temporairement indisponible."
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                                SpeechRecognizer.ERROR_SERVER,
+                                SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                                -> "Internet coupé. Installe le pack hors ligne ou Vosk pour continuer sans réseau."
                                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
                                 -> "Pack vocal manquant. Ouvre la bibliothèque des voix."
                                 else -> "Écoute interrompue (code $error)."
                             }
                         }
+
+                        val quietSilenceInLive = liveModeActive && kind == SttErrorKind.SILENCE
                         _uiState.update {
-                            it.copy(isListening = false, partialTranscript = "", rmsDb = 0f, statusMessage = msg)
+                            it.copy(
+                                isListening = false,
+                                partialTranscript = "",
+                                rmsDb = 0f,
+                                statusMessage = if (quietSilenceInLive) null else msg,
+                                lastErrorCode = error,
+                                lastErrorKind = kind,
+                                isRetrying = false,
+                            )
                         }
+                        onSttError?.invoke(kind, error, msg)
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (!isCurrentSession()) return
                         val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
                             ?.trim()
                             .orEmpty()
-                        _uiState.update { it.copy(isListening = false, partialTranscript = "", rmsDb = 0f) }
+                        _uiState.update {
+                            it.copy(
+                                isListening = false,
+                                partialTranscript = "",
+                                rmsDb = 0f,
+                                lastErrorCode = null,
+                                lastErrorKind = null,
+                                isRetrying = false,
+                            )
+                        }
                         if (text.isNotEmpty()) {
                             AppDiagnostics.log("STT", "Transcription reçue (${text.length} car.)")
                             onFinalTranscript(text)
+                        } else if (liveModeActive) {
+                            onSttError?.invoke(SttErrorKind.SILENCE, SpeechRecognizer.ERROR_NO_MATCH, "")
                         }
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (!isCurrentSession()) return
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
                             .orEmpty()
@@ -846,8 +994,10 @@ class VoiceManager(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (bargeInAutoEnabled) 850L else 1100L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (bargeInAutoEnabled) 650L else 850L)
+                    // Comfortable pause timings so the user isn't cut off mid-sentence
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1500L else 1800L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1100L else 1300L)
                     if (useOnDevice) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
@@ -855,17 +1005,20 @@ class VoiceManager(
                 speechRecognizer = recognizer
                 recognizer.startListening(intent)
             } catch (e: Exception) {
+                val msg = if (isAr) {
+                    "تعذر تشغيل الميكروفون: ${e.localizedMessage}"
+                } else {
+                    "Impossible de démarrer le micro : ${e.localizedMessage}"
+                }
                 AppDiagnostics.log("STT", "Exception startListening: ${e.localizedMessage}", DiagLevel.ERROR)
                 _uiState.update {
                     it.copy(
                         isListening = false,
-                        statusMessage = if (isAr) {
-                            "تعذر تشغيل الميكروفون: ${e.localizedMessage}"
-                        } else {
-                            "Impossible de démarrer le micro : ${e.localizedMessage}"
-                        },
+                        statusMessage = msg,
+                        lastErrorKind = SttErrorKind.FATAL,
                     )
                 }
+                onSttError?.invoke(SttErrorKind.FATAL, -1, msg)
             }
         }
     }
@@ -880,9 +1033,10 @@ class VoiceManager(
     }
 
     fun stopListening() {
+        listenSessionSeq.incrementAndGet()
         runOnMain {
             destroyRecognizerOnly()
-            _uiState.update { it.copy(isListening = false, partialTranscript = "", rmsDb = 0f) }
+            _uiState.update { it.copy(isListening = false, partialTranscript = "", rmsDb = 0f, isRetrying = false) }
         }
     }
 
@@ -900,8 +1054,18 @@ class VoiceManager(
             .replace("\n", ". ")
             .trim()
         if (cleanText.isEmpty()) return
-        activeUtterances.set(0)
-        tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
+        val gen = speechGeneration.incrementAndGet()
+        pendingUtteranceIds.clear()
+        val id = "$gen:${UUID.randomUUID()}"
+        pendingUtteranceIds.add(id)
+        _uiState.update { it.copy(isSpeaking = true) }
+        val res = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, id)
+        if (res != TextToSpeech.SUCCESS) {
+            pendingUtteranceIds.remove(id)
+            if (pendingUtteranceIds.isEmpty()) {
+                _uiState.update { it.copy(isSpeaking = false) }
+            }
+        }
     }
 
     fun speakQueued(sentence: String) {
@@ -918,18 +1082,29 @@ class VoiceManager(
             .replace("\n", " ")
             .trim()
         if (cleanText.isEmpty()) return
-        tts.speak(cleanText, TextToSpeech.QUEUE_ADD, params, UUID.randomUUID().toString())
+        val gen = speechGeneration.get()
+        val id = "$gen:${UUID.randomUUID()}"
+        pendingUtteranceIds.add(id)
+        _uiState.update { it.copy(isSpeaking = true) }
+        val res = tts.speak(cleanText, TextToSpeech.QUEUE_ADD, params, id)
+        if (res != TextToSpeech.SUCCESS) {
+            pendingUtteranceIds.remove(id)
+            if (pendingUtteranceIds.isEmpty()) {
+                _uiState.update { it.copy(isSpeaking = false) }
+            }
+        }
     }
 
     fun stopSpeaking() {
-        stopBargeInMonitor()
-        activeUtterances.set(0)
+        speechGeneration.incrementAndGet()
+        pendingUtteranceIds.clear()
+        stopBargeInMonitor(waitBriefly = false)
         runCatching { textToSpeech?.stop() }
         _uiState.update { it.copy(isSpeaking = false) }
     }
 
     fun clearStatusMessage() {
-        _uiState.update { it.copy(statusMessage = null) }
+        _uiState.update { it.copy(statusMessage = null, lastErrorCode = null, lastErrorKind = null, isRetrying = false) }
     }
 
     fun release() {

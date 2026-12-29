@@ -32,6 +32,7 @@ data class DownloadState(
     val isDownloading: Boolean = false,
     val isPaused: Boolean = false,
     val errorMessage: String? = null,
+    val requiresAuth: Boolean = false,
 ) {
     val progressFraction: Float?
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
@@ -178,16 +179,24 @@ class ModelManager(private val context: Context) {
 
         var conn: HttpURLConnection? = null
         try {
-            var currentUrl = urlString.trim()
+            val originUrl = urlString.trim()
+            if (!com.example.online.NetworkUtils.isNetworkAvailable(context)) {
+                val msg = "Pas de connexion Internet. Les modèles déjà installés fonctionnent hors ligne ; reconnecte-toi pour télécharger ou importe un fichier .litertlm."
+                setDownloadError(modelId, fileName, existingBytes, -1L, msg)
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+            var currentUrl = originUrl
             var redirects = 0
             while (redirects < 6) {
+                val forwardAuth = !hfToken.isNullOrBlank() &&
+                    com.example.online.NetworkUtils.shouldForwardAuthHeader(originUrl, currentUrl)
                 conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     connectTimeout = 20_000
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", "MemoAndroidApp/1.0")
-                    if (!hfToken.isNullOrBlank()) {
-                        setRequestProperty("Authorization", "Bearer ${hfToken.trim()}")
+                    if (forwardAuth) {
+                        setRequestProperty("Authorization", "Bearer ${hfToken!!.trim()}")
                     }
                     if (existingBytes > 0L) {
                         setRequestProperty("Range", "bytes=$existingBytes-")
@@ -209,8 +218,8 @@ class ModelManager(private val context: Context) {
             val code = connection.responseCode
 
             if (code == 401 || code == 403) {
-                val msg = "Accès refusé ($code). Accepte la licence sur Hugging Face et renseigne un jeton d’accès, ou importe le fichier .litertlm manuellement."
-                setDownloadError(modelId, fileName, existingBytes, -1L, msg)
+                val msg = "Autorisation requise ($code). Accepte la licence sur Hugging Face puis ajoute ton jeton d’accès, ou importe le fichier .litertlm."
+                setDownloadError(modelId, fileName, existingBytes, -1L, msg, requiresAuth = true)
                 return@withContext Result.failure(IllegalStateException(msg))
             }
 
@@ -302,7 +311,12 @@ class ModelManager(private val context: Context) {
             throw e
         } catch (e: Exception) {
             val saved = if (partFile.exists()) partFile.length() else existingBytes
-            val msg = "Téléchargement interrompu : ${e.localizedMessage ?: "erreur réseau"}. Tu peux reprendre."
+            val msg = when (e) {
+                is java.net.UnknownHostException -> "Connexion Internet perdue ou serveur introuvable. Reconnecte-toi pour reprendre."
+                is java.net.SocketTimeoutException -> "Délai réseau dépassé. Tu peux reprendre le téléchargement."
+                is javax.net.ssl.SSLException -> "Erreur de certificat/autorité SSL. Vérifie que la date et l’heure du téléphone sont automatiques."
+                else -> "Téléchargement interrompu : ${e.localizedMessage ?: "erreur réseau"}. Tu peux reprendre."
+            }
             setDownloadError(modelId, fileName, saved, _downloads.value[modelId]?.totalBytes ?: -1L, msg)
             Result.failure(e)
         } finally {
@@ -332,7 +346,14 @@ class ModelManager(private val context: Context) {
         return ok
     }
 
-    private fun setDownloadError(modelId: String, fileName: String, downloaded: Long, total: Long, msg: String) {
+    private fun setDownloadError(
+        modelId: String,
+        fileName: String,
+        downloaded: Long,
+        total: Long,
+        msg: String,
+        requiresAuth: Boolean = false,
+    ) {
         _downloads.update {
             it + (modelId to DownloadState(
                 modelId = modelId,
@@ -342,6 +363,7 @@ class ModelManager(private val context: Context) {
                 isDownloading = false,
                 isPaused = downloaded > 0L,
                 errorMessage = msg,
+                requiresAuth = requiresAuth,
             ))
         }
     }

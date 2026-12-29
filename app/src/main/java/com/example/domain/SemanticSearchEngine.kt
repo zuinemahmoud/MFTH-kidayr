@@ -10,18 +10,30 @@ import kotlin.math.sqrt
  */
 object SemanticSearchEngine {
     private val CONCEPT_CLUSTERS: List<Set<String>> = listOf(
-        setOf("medecin", "docteur", "dentiste", "sante", "hopital", "pharmacie", "ordonnance", "clinique", "malade", "rdv"),
-        setOf("courses", "acheter", "supermarche", "magasin", "pain", "lait", "legumes", "fruits", "epicerie", "commande", "commander"),
-        setOf("telephone", "numero", "tel", "portable", "appeler", "contact", "email", "mail", "adresse", "sms"),
-        setOf("argent", "payer", "facture", "banque", "prix", "budget", "euro", "euros", "loyer", "impots", "rembourser"),
-        setOf("voyage", "train", "vol", "avion", "hotel", "billet", "valise", "vacances", "reservation", "depart"),
-        setOf("idee", "projet", "concept", "invention", "creer", "ecrire", "plan", "inspiration", "prototype"),
-        setOf("travail", "reunion", "bureau", "client", "patron", "collegue", "dossier", "presentation", "rapport"),
-        setOf("maison", "reparer", "menage", "nettoyer", "ranger", "jardin", "cuisine", "plombier", "electricien"),
-        setOf("anniversaire", "cadeau", "fete", "famille", "ami", "amis", "invitation", "diner", "soiree"),
-        setOf("sport", "courir", "velo", "natation", "musculation", "salle", "entrainement", "match"),
-        setOf("livre", "lire", "roman", "film", "serie", "cinema", "musique", "podcast", "recette"),
-        setOf("voiture", "garage", "garagiste", "essence", "assurance", "permis", "pneu", "controle"),
+        setOf("medecin", "docteur", "dentiste", "sante", "hopital", "pharmacie", "ordonnance", "clinique", "malade", "rdv",
+            "طبيب", "دكتور", "اسنان", "صحه", "مستشفي", "صيدليه", "وصفه", "عياده", "مريض", "موعد"),
+        setOf("courses", "acheter", "supermarche", "magasin", "pain", "lait", "legumes", "fruits", "epicerie", "commande", "commander",
+            "تسوق", "شراء", "اشتري", "سوبرماركت", "متجر", "خبز", "حليب", "خضار", "فواكه", "بقاله", "طلب"),
+        setOf("telephone", "numero", "tel", "portable", "appeler", "contact", "email", "mail", "adresse", "sms",
+            "هاتف", "رقم", "جوال", "موبايل", "اتصال", "اتصل", "بريد", "ايميل", "عنوان", "رساله"),
+        setOf("argent", "payer", "facture", "banque", "prix", "budget", "euro", "euros", "loyer", "impots", "rembourser",
+            "مال", "فلوس", "دفع", "فاتوره", "بنك", "سعر", "ميزانيه", "ايجار", "ضرائب", "دين"),
+        setOf("voyage", "train", "vol", "avion", "hotel", "billet", "valise", "vacances", "reservation", "depart",
+            "سفر", "رحله", "قطار", "طائره", "فندق", "تذكره", "حقيبه", "عطله", "حجز", "مطار"),
+        setOf("idee", "projet", "concept", "invention", "creer", "ecrire", "plan", "inspiration", "prototype",
+            "فكره", "مشروع", "مفهوم", "اختراع", "ابتكار", "كتابه", "خطه", "الهام", "نموذج"),
+        setOf("travail", "reunion", "bureau", "client", "patron", "collegue", "dossier", "presentation", "rapport",
+            "عمل", "شغل", "اجتماع", "مكتب", "عميل", "مدير", "زميل", "ملف", "عرض", "تقرير"),
+        setOf("maison", "reparer", "menage", "nettoyer", "ranger", "jardin", "cuisine", "plombier", "electricien",
+            "بيت", "منزل", "تصليح", "اصلاح", "تنظيف", "ترتيب", "حديقه", "مطبخ", "سباك", "كهربائي"),
+        setOf("anniversaire", "cadeau", "fete", "famille", "ami", "amis", "invitation", "diner", "soiree",
+            "ميلاد", "هديه", "حفله", "عائله", "اسره", "صديق", "اصدقاء", "دعوه", "عشاء", "سهره"),
+        setOf("sport", "courir", "velo", "natation", "musculation", "salle", "entrainement", "match",
+            "رياضه", "جري", "دراجه", "سباحه", "تمرين", "نادي", "تدريب", "مباراه"),
+        setOf("livre", "lire", "roman", "film", "serie", "cinema", "musique", "podcast", "recette",
+            "كتاب", "قراءه", "روايه", "فيلم", "مسلسل", "سينما", "موسيقي", "بودكاست", "طبخه"),
+        setOf("voiture", "garage", "garagiste", "essence", "assurance", "permis", "pneu", "controle",
+            "سياره", "كراج", "بنزين", "وقود", "تامين", "رخصه", "اطار", "فحص"),
     )
 
     private val STOPWORDS = setOf(
@@ -29,24 +41,27 @@ object SemanticSearchEngine {
         "pas", "plus", "mais", "comme", "mon", "ton", "son", "mes", "tes", "ses", "nos",
         "vos", "leur", "aux", "tout", "tous", "chez", "fait", "faire", "avoir", "etre",
         "sont", "cette", "cet", "ces", "aussi", "tres", "bien",
+        "في", "من", "الي", "على", "علي", "عن", "مع", "هذا", "هذه", "ذلك", "هو", "هي",
+        "ان", "كان", "او", "لا", "ما", "كل", "بعد", "قبل", "عند", "بين",
     )
+
+    private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9\\u0600-\\u06FF]+")
 
     fun search(notes: List<MemoNoteEntity>, rawQuery: String, minScore: Double = 0.14): List<MemoNoteEntity> {
         val query = rawQuery.trim()
         if (query.isEmpty()) return notes
 
-        val qVec = buildVector(query)
+        val normalizedQuery = normalizeText(query)
+        val qVec = buildVector(normalizedQuery)
         if (qVec.isEmpty()) return emptyList()
 
         return notes
             .map { note ->
-                val docVec = buildVector("${note.title} ${note.title} ${note.content} ${note.category} ${note.tags}")
+                val rawDoc = "${note.title} ${note.title} ${note.content} ${note.category} ${note.tags}"
+                val normalizedDoc = normalizeText(rawDoc)
+                val docVec = buildVector(normalizedDoc)
                 val score = cosineSimilarity(qVec, docVec)
-                val exactBoost = if (FrenchDateParser.normalize("${note.title} ${note.content}").contains(FrenchDateParser.normalize(query))) {
-                    0.35
-                } else {
-                    0.0
-                }
+                val exactBoost = if (normalizedDoc.contains(normalizedQuery)) 0.35 else 0.0
                 note to (score + exactBoost)
             }
             .filter { it.second >= minScore }
@@ -54,20 +69,26 @@ object SemanticSearchEngine {
             .map { it.first }
     }
 
-    private fun buildVector(text: String): Map<String, Double> {
-        val norm = FrenchDateParser.normalize(text)
-        val tokens = norm.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in STOPWORDS }
+    private fun normalizeText(input: String): String =
+        FrenchDateParser.normalize(input)
+            .replace('ة', 'ه')
+            .replace('ى', 'ي')
+            .replace('ئ', 'ي')
+            .replace('ؤ', 'و')
+
+    private fun buildVector(normalizedText: String): Map<String, Double> {
+        val tokens = normalizedText.split(TOKEN_SPLIT_REGEX).filter { it.length >= 2 && it !in STOPWORDS }
         val vec = mutableMapOf<String, Double>()
 
         for (tok in tokens) {
-            val stem = lightFrenchStem(tok)
-            // Exact word & lightweight stem weight (handles French plurals like cadeau/cadeaux)
+            val stem = lightStem(tok)
+            // Exact word & lightweight stem weight (handles French plurals & Arabic ال prefix)
             vec["w:$tok"] = (vec["w:$tok"] ?: 0.0) + 2.0
-            if (stem != tok && stem.length >= 3) {
+            if (stem != tok && stem.length >= 2) {
                 vec["w:$stem"] = (vec["w:$stem"] ?: 0.0) + 1.8
             }
 
-            // Concept expansion weight (allows "médecin" to find "dentiste" or "docteur"!)
+            // Concept expansion weight (FR + AR synonyms)
             CONCEPT_CLUSTERS.forEachIndexed { idx, cluster ->
                 if (tok in cluster || stem in cluster) {
                     val key = "c:$idx"
@@ -86,7 +107,8 @@ object SemanticSearchEngine {
         return vec
     }
 
-    private fun lightFrenchStem(token: String): String = when {
+    private fun lightStem(token: String): String = when {
+        token.length >= 4 && token.startsWith("ال") -> token.removePrefix("ال")
         token.length >= 5 && token.endsWith("eaux") -> token.dropLast(1)
         token.length >= 5 && token.endsWith("aux") -> token.dropLast(3) + "al"
         token.length >= 4 && (token.endsWith("es") || token.endsWith("er")) -> token.dropLast(2)
