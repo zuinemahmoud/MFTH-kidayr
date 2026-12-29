@@ -110,6 +110,10 @@ class ModelManager(private val context: Context) {
 
             val input = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(IllegalStateException("Impossible d’ouvrir le fichier sélectionné."))
+            if (modelsDir.usableSpace in 1 until (250L * 1024L * 1024L)) {
+                input.close()
+                return@withContext Result.failure(IllegalStateException("Espace de stockage insuffisant pour importer ce modèle."))
+            }
 
             var copied = 0L
             input.use { src ->
@@ -181,6 +185,7 @@ class ModelManager(private val context: Context) {
                     instanceFollowRedirects = true
                     connectTimeout = 20_000
                     readTimeout = 30_000
+                    setRequestProperty("User-Agent", "MemoAndroidApp/1.0")
                     if (!hfToken.isNullOrBlank()) {
                         setRequestProperty("Authorization", "Bearer ${hfToken.trim()}")
                     }
@@ -193,7 +198,7 @@ class ModelManager(private val context: Context) {
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
                     if (location.isNullOrBlank()) break
-                    currentUrl = location
+                    currentUrl = URL(URL(currentUrl), location).toString()
                     redirects++
                     continue
                 }
@@ -236,6 +241,11 @@ class ModelManager(private val context: Context) {
                 if (appendMode) existingBytes + contentLength else contentLength
             } else {
                 -1L
+            }
+            if (contentLength > 0L && modelsDir.usableSpace in 1 until (contentLength + 64L * 1024L * 1024L)) {
+                val msg = "Espace libre insuffisant (${LocalModelCatalog.formatBytes(modelsDir.usableSpace)} disponibles)."
+                setDownloadError(modelId, fileName, existingBytes, totalBytes, msg)
+                return@withContext Result.failure(IllegalStateException(msg))
             }
 
             var downloaded = existingBytes

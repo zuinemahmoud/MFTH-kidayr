@@ -70,9 +70,20 @@ class VoskManager(
     }
 
     suspend fun downloadModel(): Result<Unit> = withContext(Dispatchers.IO) {
-        val zipFile = File(voskRoot, if (isArabic) "vosk-small-ar.zip" else "vosk-small-fr.zip")
+        val zipFile = File(voskRoot, if (isArabic) "vosk-model-ar.zip" else "vosk-small-fr.zip")
         val modelUrl = if (isArabic) SMALL_AR_MODEL_URL else SMALL_FR_MODEL_URL
         val langName = if (isArabic) "العربي" else "français"
+        val requiredBytes = if (isArabic) 750L * 1024L * 1024L else 120L * 1024L * 1024L
+        if (voskRoot.usableSpace in 1 until requiredBytes) {
+            val neededMb = requiredBytes / (1024L * 1024L)
+            val msg = if (isArabic) {
+                "المساحة الحرة غير كافية (يلزم نحو $neededMb ميغابايت)."
+            } else {
+                "Espace libre insuffisant (environ $neededMb Mo requis)."
+            }
+            _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
         _uiState.update {
             it.copy(
                 isDownloading = true,
@@ -82,21 +93,47 @@ class VoskManager(
         }
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 20_000
-                readTimeout = 30_000
+            var currentUrl = modelUrl
+            var redirects = 0
+            while (redirects < 6) {
+                val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 20_000
+                    readTimeout = 45_000
+                    setRequestProperty("User-Agent", "MemoAndroidApp/1.0")
+                }
+                val code = candidate.responseCode
+                if (code in 300..399) {
+                    val location = candidate.getHeaderField("Location")
+                    candidate.disconnect()
+                    if (location.isNullOrBlank()) {
+                        conn = null
+                        break
+                    }
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    redirects++
+                    continue
+                }
+                conn = candidate
+                break
             }
-            if (conn.responseCode !in 200..299) {
-                val msg = if (isArabic) "تم رفض تحميل Vosk (HTTP ${conn.responseCode})." else "Téléchargement Vosk refusé (HTTP ${conn.responseCode})."
+            val activeConn = conn ?: throw IllegalStateException(
+                if (isArabic) "تعذر الاتصال بخادم Vosk." else "Impossible de contacter le serveur Vosk."
+            )
+            if (activeConn.responseCode !in 200..299) {
+                val msg = if (isArabic) {
+                    "تم رفض تحميل Vosk (HTTP ${activeConn.responseCode})."
+                } else {
+                    "Téléchargement Vosk refusé (HTTP ${activeConn.responseCode})."
+                }
                 _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
                 return@withContext Result.failure(IllegalStateException(msg))
             }
-            val total = conn.contentLengthLong
+            val total = activeConn.contentLengthLong
             var downloaded = 0L
-            conn.inputStream.use { input ->
+            activeConn.inputStream.use { input ->
                 FileOutputStream(zipFile).use { out ->
-                    val buffer = ByteArray(32 * 1024)
+                    val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
@@ -110,9 +147,24 @@ class VoskManager(
                     out.flush()
                 }
             }
-            extractZipSafely(zipFile)
+            _uiState.update {
+                it.copy(
+                    downloadProgress = null,
+                    statusMessage = if (isArabic) "جاري فك ضغط النموذج وتثبيته…" else "Décompression et vérification du modèle…",
+                )
+            }
+            val extractedOk = extractZipSafely(zipFile)
             zipFile.delete()
             refreshInstalledState()
+            if (!extractedOk || !isValidModelDir(modelDir)) {
+                val msg = if (isArabic) {
+                    "الأرشيف المحمّل غير مكتمل أو تالف."
+                } else {
+                    "L’archive téléchargée est incomplète ou invalide."
+                }
+                _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
             _uiState.update {
                 it.copy(
                     isDownloading = false,
@@ -156,21 +208,21 @@ class VoskManager(
             input.use { src ->
                 FileOutputStream(zipFile).use { out -> src.copyTo(out) }
             }
-            extractZipSafely(zipFile)
+            val ok = extractZipSafely(zipFile)
             zipFile.delete()
             refreshInstalledState()
-            val ok = _uiState.value.isInstalled
+            val valid = ok && _uiState.value.isInstalled
             _uiState.update {
                 it.copy(
                     isDownloading = false,
-                    statusMessage = if (ok) {
+                    statusMessage = if (valid) {
                         if (isArabic) "تم استيراد نموذج Vosk العربي." else "Modèle Vosk français importé."
                     } else {
                         if (isArabic) "أرشيف غير صالح: لم يتم العثور على نموذج Vosk." else "Archive invalide : aucun modèle Vosk détecté."
                     },
                 )
             }
-            if (ok) Result.success(Unit) else Result.failure(IllegalStateException(if (isArabic) "أرشيف Vosk غير صالح." else "Archive Vosk invalide."))
+            if (valid) Result.success(Unit) else Result.failure(IllegalStateException(if (isArabic) "أرشيف Vosk غير صالح." else "Archive Vosk invalide."))
         } catch (e: Exception) {
             zipFile.delete()
             val msg = if (isArabic) "خطأ استيراد Vosk: ${e.localizedMessage ?: "غير معروف"}" else "Erreur import Vosk : ${e.localizedMessage ?: "inconnue"}"
@@ -274,18 +326,20 @@ class VoskManager(
         voskModel = null
     }
 
-    private fun extractZipSafely(zipFile: File) {
+    private fun extractZipSafely(zipFile: File): Boolean {
         val tempDir = File(voskRoot, "extract_tmp").apply {
             if (exists()) deleteRecursively()
             mkdirs()
         }
-        val canonicalRoot = tempDir.canonicalPath
+        val canonicalPrefix = tempDir.canonicalPath + File.separator
         ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val target = File(tempDir, entry.name)
-                // Guard against Zip Slip path traversal
-                if (!target.canonicalPath.startsWith(canonicalRoot)) {
+                val targetPath = target.canonicalPath
+                // Guard against Zip Slip path traversal including sibling-prefix bypass
+                if (targetPath != tempDir.canonicalPath && !targetPath.startsWith(canonicalPrefix)) {
+                    tempDir.deleteRecursively()
                     throw SecurityException("Entrée zip invalide : ${entry.name}")
                 }
                 if (entry.isDirectory) {
@@ -299,15 +353,44 @@ class VoskManager(
             }
         }
 
-        // Handle archives with a single top-level directory (e.g. vosk-model-small-fr-0.22/)
-        val topChildren = tempDir.listFiles().orEmpty()
-        val sourceRoot = if (topChildren.size == 1 && topChildren[0].isDirectory) topChildren[0] else tempDir
-
-        if (modelDir.exists()) modelDir.deleteRecursively()
-        if (!sourceRoot.renameTo(modelDir)) {
-            sourceRoot.copyRecursively(modelDir, overwrite = true)
+        val sourceRoot = findModelRoot(tempDir)
+        if (sourceRoot == null) {
+            tempDir.deleteRecursively()
+            return false
         }
+
+        val backupDir = File(voskRoot, "${modelDir.name}.bak")
+        if (backupDir.exists()) backupDir.deleteRecursively()
+        val hadPrevious = modelDir.exists()
+        if (hadPrevious && !modelDir.renameTo(backupDir)) {
+            modelDir.deleteRecursively()
+        }
+
+        val moved = sourceRoot.renameTo(modelDir) || runCatching {
+            sourceRoot.copyRecursively(modelDir, overwrite = true)
+            true
+        }.getOrDefault(false)
+
+        if (!moved || !isValidModelDir(modelDir)) {
+            if (modelDir.exists()) modelDir.deleteRecursively()
+            if (backupDir.exists()) backupDir.renameTo(modelDir)
+            tempDir.deleteRecursively()
+            return false
+        }
+
+        if (backupDir.exists()) backupDir.deleteRecursively()
         tempDir.deleteRecursively()
+        return true
+    }
+
+    private fun findModelRoot(dir: File, maxDepth: Int = 3): File? {
+        if (isValidModelDir(dir)) return dir
+        if (maxDepth <= 0) return null
+        val children = dir.listFiles()?.filter { it.isDirectory }.orEmpty()
+        for (child in children) {
+            findModelRoot(child, maxDepth - 1)?.let { return it }
+        }
+        return null
     }
 
     private fun isValidModelDir(dir: File): Boolean =
@@ -325,7 +408,8 @@ class VoskManager(
 
     companion object {
         const val SMALL_FR_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip"
-        const val SMALL_AR_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ar-0.22.zip"
+        // Official Modern Standard Arabic Vosk model (verified HTTP 200; previous small-ar-0.22 URL returned 404)
+        const val SMALL_AR_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip"
         private const val SAMPLE_RATE = 16000.0f
     }
 }

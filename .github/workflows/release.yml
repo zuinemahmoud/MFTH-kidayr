@@ -89,6 +89,7 @@ jobs:
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
           else
+            echo "::warning::Secret KEYSTORE_BASE64 absent : une cle temporaire est generee. Pour permettre les mises a jour sans desinstaller l'ancien APK, configurez KEYSTORE_BASE64, STORE_PASSWORD et KEY_PASSWORD dans GitHub Secrets."
             rm -f "$KEYSTORE_FILE"
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_FILE" \
@@ -108,12 +109,12 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest -Dorg.gradle.jvmargs="${GRADLE_JVM_ARGS}" ${GRADLE_CI_FLAGS}
 
       - name: Build signed Release APK
-        run: ./gradlew :app:assembleRelease -Dorg.gradle.jvmargs="${GRADLE_JVM_ARGS}" ${GRADLE_CI_FLAGS}
+        run: ./gradlew :app:assembleRelease -PversionCode="${{ github.run_number }}" -PversionName="1.0.${{ github.run_number }}" -Dorg.gradle.jvmargs="${GRADLE_JVM_ARGS}" ${GRADLE_CI_FLAGS}
 
       - name: Build signed Release AAB
-        run: ./gradlew :app:bundleRelease -Dorg.gradle.jvmargs="${GRADLE_JVM_ARGS}" ${GRADLE_CI_FLAGS}
+        run: ./gradlew :app:bundleRelease -PversionCode="${{ github.run_number }}" -PversionName="1.0.${{ github.run_number }}" -Dorg.gradle.jvmargs="${GRADLE_JVM_ARGS}" ${GRADLE_CI_FLAGS}
 
-      - name: Collect release binaries
+      - name: Collect & verify release binaries
         shell: bash
         run: |
           set -euo pipefail
@@ -124,6 +125,11 @@ jobs:
           test -n "$AAB_PATH" && test -f "$AAB_PATH"
           cp "$APK_PATH" release-dist/Memo-release.apk
           cp "$AAB_PATH" release-dist/Memo-release.aab
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT_DIR=$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)
+          "$SDK_ROOT/build-tools/$BT_DIR/zipalign" -c -P 16 4 release-dist/Memo-release.apk
+          "$SDK_ROOT/build-tools/$BT_DIR/apksigner" verify --verbose --print-certs release-dist/Memo-release.apk
           ls -lh release-dist
 
       - name: Upload workflow artifacts
@@ -141,8 +147,12 @@ jobs:
           name: "Mémo Release ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}"
           body: |
             Build Android Release automatique de **Mémo** :
-            - `Memo-release.apk` : à installer directement sur téléphone Android pour tester.
+            - `Memo-release.apk` : à installer directement sur téléphone Android (Android 12+).
             - `Memo-release.aab` : Android App Bundle prêt pour Google Play.
+
+            **Astuce d'installation :**
+            - Autorise « Installer des applis inconnues » pour ton navigateur ou gestionnaire de fichiers.
+            - Si Android affiche un conflit de package, désinstalle l'ancienne version (debug ou build signé avec une autre clé) avant d'installer ce nouvel APK.
           draft: false
           prerelease: false
           make_latest: true

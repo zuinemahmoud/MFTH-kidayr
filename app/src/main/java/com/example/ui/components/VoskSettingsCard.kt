@@ -93,7 +93,7 @@ fun VoskSettingsCard(
                     }
                 } else {
                     if (isArabic) {
-                        "نموذج عربي خفيف، قابل للتحميل أو الاستيراد (.zip) للتعرف على الصوت 100% دون إنترنت."
+                        "نموذج عربي قياسي (~318 ميغابايت)، قابل للتحميل أو الاستيراد (.zip) للتعرف على الصوت 100% دون إنترنت."
                     } else {
                         "Petit modèle français (~41 Mo), téléchargeable ou importable (.zip) pour une reconnaissance 100% hors ligne sur tous les téléphones."
                     }
@@ -114,6 +114,11 @@ fun VoskSettingsCard(
                 val p = voskState.downloadProgress
                 if (p != null) {
                     LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "${(p * 100).toInt().coerceIn(0, 100)} %",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }

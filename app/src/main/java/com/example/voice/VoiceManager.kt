@@ -132,7 +132,7 @@ class VoiceManager(
             "Init STT: natif=$nativeOk, hors-ligne=$onDeviceOk",
             if (nativeOk || onDeviceOk) DiagLevel.INFO else DiagLevel.WARN,
         )
-        checkOnDeviceSpeechSupport(currentLang)
+        // Single pass updates both sttPacks and frenchPackStatus for currentLang without busy conflicts
         checkAllSttPacks()
         initTts(currentLang)
     }
@@ -260,6 +260,9 @@ class VoiceManager(
                                 else -> OfflinePackStatus.UNAVAILABLE_ON_DEVICE
                             }
                             updatePackItem(langCode, status)
+                            if (langCode == currentLang) {
+                                _uiState.update { it.copy(frenchPackStatus = status) }
+                            }
                             runOnMain { runCatching { checker.destroy() } }
                         }
 
@@ -463,9 +466,16 @@ class VoiceManager(
                     } else {
                         downloader.triggerModelDownload(intent)
                         _uiState.update {
-                            it.copy(statusMessage = "Demande de téléchargement du pack vocal envoyée à Android.")
+                            it.copy(
+                                statusMessage = if (clean == "ar") {
+                                    "تم إرسال طلب تحميل حزمة الصوت إلى أندرويد."
+                                } else {
+                                    "Demande de téléchargement du pack vocal envoyée à Android."
+                                }
+                            )
                         }
-                        runOnMain { runCatching { downloader.destroy() } }
+                        // Give Android's speech service time to enqueue the download before destroying the binder
+                        mainHandler.postDelayed({ runCatching { downloader.destroy() } }, 3_000L)
                     }
                 } catch (_: Exception) {
                     openVoiceInputSettings()
@@ -495,15 +505,26 @@ class VoiceManager(
     }
 
     fun downloadTtsVoices() {
+        val isAr = currentLang == "ar"
         AppDiagnostics.log("TTS", "Ouverture du gestionnaire de voix Android (ACTION_INSTALL_TTS_DATA)")
-        val launched = runCatching {
-            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val canHandle = intent.resolveActivity(appContext.packageManager) != null
+        val launched = canHandle && runCatching {
             appContext.startActivity(intent)
             true
         }.getOrDefault(false)
         if (!launched) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (isAr) {
+                        "تم فتح إعدادات النطق: ثبّت حزمة صوت من هناك."
+                    } else {
+                        "Ouverture des réglages TTS : installe une voix depuis ce menu."
+                    }
+                )
+            }
             openTtsSettings()
         }
     }

@@ -16,6 +16,11 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep native JNI bindings used by Vosk, JNA, and LiteRT-LM
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { *; }
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+

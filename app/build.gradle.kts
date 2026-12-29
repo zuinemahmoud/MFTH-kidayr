@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.memo.qrxvkt"
     minSdk = 31
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
+      ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+      ?: 1
+    versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+      ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,6 +71,16 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  packaging {
+    jniLibs {
+      excludes += listOf(
+        "lib/armeabi/**",
+        "lib/mips/**",
+        "lib/mips64/**",
+        "lib/x86/**",
+      )
+    }
   }
 }
 
