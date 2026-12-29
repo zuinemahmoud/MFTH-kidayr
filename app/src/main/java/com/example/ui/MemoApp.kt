@@ -81,6 +81,8 @@ fun MemoApp(viewModel: MemoViewModel) {
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
     val interactiveVoiceOpen by viewModel.isInteractiveVoiceOpen.collectAsStateWithLifecycle()
     val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
+    val threads by viewModel.threads.collectAsStateWithLifecycle()
+    val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
     val ephemeralReply by viewModel.ephemeralReply.collectAsStateWithLifecycle()
     val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
     val saveProposal by viewModel.saveProposal.collectAsStateWithLifecycle()
@@ -212,9 +214,17 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 handsFreeEnabled = settings.handsFreeEnabled,
                                 interactiveVoiceOpen = interactiveVoiceOpen,
                                 assistantName = settings.assistantName,
+                                userDisplayName = settings.userDisplayName,
+                                companionMood = settings.companionMood,
+                                totalExchanges = settings.totalExchanges,
+                                streakDays = settings.streakDays,
+                                learnedFactsCount = learnedFacts.size,
                                 personalityStyle = settings.personalityStyle,
                                 fastAnswerMode = settings.fastAnswerMode,
                                 isArabic = isArabic,
+                                onRenameAssistant = viewModel::setAssistantName,
+                                onUserDisplayNameChange = viewModel::setUserDisplayName,
+                                onMoodSelected = viewModel::setCompanionMood,
                                 onSetInteractiveVoiceOpen = viewModel::setInteractiveVoiceOpen,
                                 onToggleHandsFree = viewModel::setHandsFreeEnabled,
                                 onSendText = viewModel::submitUserMessage,
@@ -237,6 +247,21 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
                                 onClearVoiceError = viewModel.voiceManager::clearStatusMessage,
                                 onClearJournal = viewModel::clearJournal,
+                                threads = threads,
+                                activeThreadId = activeThreadId,
+                                onSelectThread = viewModel::selectThread,
+                                onCreateThread = viewModel::createNewThread,
+                                onRenameThread = viewModel::renameThread,
+                                onDeleteThread = viewModel::deleteThread,
+                                minimalistLaunchMode = settings.minimalistLaunchMode,
+                                dailyRitualEnabled = settings.dailyRitualEnabled,
+                                lastUserMood = settings.lastUserMood,
+                                lastMoodDate = settings.lastMoodDate,
+                                moodHistoryCsv = settings.moodHistoryCsv,
+                                bargeInAutoEnabled = settings.bargeInAutoEnabled,
+                                onToggleAutoBargeIn = viewModel::setBargeInAutoEnabled,
+                                onSelectDailyMood = viewModel::recordMoodCheckIn,
+                                onShareText = viewModel::shareText,
                             )
                         }
                         composable(MemoDestination.FICHES.route) {
@@ -249,6 +274,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 semanticSearchEnabled = settings.semanticSearchEnabled,
                                 selectedCategory = selectedCategory,
                                 isArabic = isArabic,
+                                assistantName = settings.assistantName,
                                 onSearchQueryChange = viewModel::onSearchQueryChanged,
                                 onSemanticSearchChange = viewModel::setSemanticSearchEnabled,
                                 onSelectCategory = viewModel::onCategorySelected,
@@ -270,6 +296,9 @@ fun MemoApp(viewModel: MemoViewModel) {
                                     }
                                     viewModel.askAiMemorySummary()
                                 },
+                                onToggleChecklistItem = viewModel::toggleNoteChecklistItem,
+                                onShareNote = viewModel::shareNote,
+                                onShareText = viewModel::shareText,
                             )
                         }
                         composable(MemoDestination.REGLAGES.route) {
@@ -352,10 +381,25 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onRemoveLearnedFact = viewModel::removeLearnedFact,
                                 onClearLearnedFacts = viewModel::clearLearnedFacts,
                                 onAssistantNameChange = viewModel::setAssistantName,
+                                onUserDisplayNameChange = viewModel::setUserDisplayName,
+                                onCompanionMoodChange = viewModel::setCompanionMood,
+                                onTriggerFriendAction = { prompt ->
+                                    navController.navigate(MemoDestination.PARLER.route) {
+                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    viewModel.submitUserMessage(prompt)
+                                },
                                 onPersonalityStyleChange = viewModel::setPersonalityStyle,
                                 onPsychologyToneChange = viewModel::setPsychologyTone,
                                 onCustomPersonalityInstructionsChange = viewModel::setCustomPersonalityInstructions,
                                 onFastAnswerModeChange = viewModel::setFastAnswerMode,
+                                onMinimalistLaunchModeChange = viewModel::setMinimalistLaunchMode,
+                                onDailyRitualEnabledChange = viewModel::setDailyRitualEnabled,
+                                onRitualNotificationChange = viewModel::setRitualNotification,
+                                onBargeInAutoEnabledChange = viewModel::setBargeInAutoEnabled,
+                                onBargeInSensitivityChange = viewModel::setBargeInSensitivity,
                             )
                         }
                     }

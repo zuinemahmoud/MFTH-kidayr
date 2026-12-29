@@ -1,14 +1,18 @@
 package com.example
 
 import com.example.data.CategoryDao
+import com.example.data.ChatThreadDao
+import com.example.data.ChatThreadEntity
 import com.example.data.CustomCategoryEntity
 import com.example.data.JournalDao
 import com.example.data.JournalEntryEntity
 import com.example.data.MemoNoteDao
 import com.example.data.MemoNoteEntity
 import com.example.data.MemoRepository
+import com.example.domain.ChecklistHelper
 import com.example.domain.CommandEngine
 import com.example.domain.LearnedFactDetector
+import com.example.domain.PendingAction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -43,10 +47,13 @@ class PersonalizationAndActionsTest {
 
     private val fakeJournalDao = object : JournalDao {
         override fun observeAll(): Flow<List<JournalEntryEntity>> = flowOf(emptyList())
+        override fun observeByThread(threadId: Long): Flow<List<JournalEntryEntity>> = flowOf(emptyList())
         override suspend fun getAllSync(): List<JournalEntryEntity> = emptyList()
+        override suspend fun getByThreadSync(threadId: Long): List<JournalEntryEntity> = emptyList()
         override fun observeCount(): Flow<Int> = flowOf(0)
         override suspend fun insert(entry: JournalEntryEntity): Long = 1L
         override suspend fun deleteById(id: Long) {}
+        override suspend fun clearThread(threadId: Long) {}
         override suspend fun clearAll() {}
     }
 
@@ -58,7 +65,17 @@ class PersonalizationAndActionsTest {
         override suspend fun deleteCustom(name: String) {}
     }
 
-    private val repository = MemoRepository(fakeNoteDao, fakeJournalDao, fakeCategoryDao)
+    private val fakeThreadDao = object : ChatThreadDao {
+        override fun observeAll(): Flow<List<ChatThreadEntity>> = flowOf(emptyList())
+        override suspend fun getAllSync(): List<ChatThreadEntity> = emptyList()
+        override suspend fun getById(id: Long): ChatThreadEntity? = null
+        override suspend fun insert(thread: ChatThreadEntity): Long = 1L
+        override suspend fun rename(id: Long, title: String, updatedAt: Long) {}
+        override suspend fun touch(id: Long, updatedAt: Long) {}
+        override suspend fun delete(id: Long) {}
+    }
+
+    private val repository = MemoRepository(fakeNoteDao, fakeJournalDao, fakeCategoryDao, fakeThreadDao)
     private val engine = CommandEngine(repository)
 
     @Test
@@ -177,5 +194,150 @@ class PersonalizationAndActionsTest {
         val snap = com.example.domain.AppDiagnostics.snapshot.value
         assertEquals(14L, snap.lastLatencyMs)
         assertTrue(snap.events.any { it.tag == "ENGINE" && it.message.contains("14 ms") })
+    }
+
+    @Test
+    fun detectsVoiceRenameInFrenchAndArabic() = runBlocking {
+        val frRename = engine.handleInput("appelle-toi Nova", null, "Mémo", "fr")
+        assertTrue(frRename.handledByRule)
+        assertEquals("Nova", frRename.newAssistantName)
+        assertTrue(frRename.text.contains("Nova"))
+
+        val arRename = engine.handleInput("غير اسمك الى نور", null, "ميمو", "ar")
+        assertTrue(arRename.handledByRule)
+        assertEquals("نور", arRename.newAssistantName)
+        assertTrue(arRename.text.contains("نور"))
+    }
+
+    @Test
+    fun answersFriendSmallTalkAndActivitiesInFrenchAndArabic() = runBlocking {
+        val howAreYou = engine.handleInput("comment vas-tu ?", null, "Aria", "fr", userName = "Samir")
+        assertTrue(howAreYou.handledByRule)
+        assertTrue(howAreYou.text.contains("Samir"))
+
+        val joke = engine.handleInput("raconte-moi une blague", null, "Aria", "fr")
+        assertTrue(joke.handledByRule)
+        assertTrue(joke.text.isNotBlank())
+
+        val motivation = engine.handleInput("حفزني", null, "نور", "ar", userName = "كريم")
+        assertTrue(motivation.handledByRule)
+        assertTrue(motivation.text.contains("كريم"))
+
+        val breath = engine.handleInput("respire avec moi", null, "Aria", "fr")
+        assertTrue(breath.handledByRule)
+        assertTrue(breath.text.contains("secondes"))
+
+        val coin = engine.handleInput("pile ou face", null, "Aria", "fr")
+        assertTrue(coin.text.contains("Pile") || coin.text.contains("Face"))
+
+        val dice = engine.handleInput("lance un dé", null, "Aria", "fr")
+        assertTrue(dice.text.contains("sur 6"))
+    }
+
+    @Test
+    fun evaluatesQuickMentalMathSafely() = runBlocking {
+        val mult = engine.handleInput("combien font 12 * 4 ?", null, "Mémo", "fr")
+        assertTrue(mult.handledByRule)
+        assertTrue(mult.text.contains("48"))
+
+        val arAdd = engine.handleInput("كم يساوي 15 + 25", null, "ميمو", "ar")
+        assertTrue(arAdd.handledByRule)
+        assertTrue(arAdd.text.contains("40"))
+
+        val divZero = engine.handleInput("calcul 10 / 0", null, "Mémo", "fr")
+        assertTrue(divZero.text.contains("zéro"))
+    }
+
+    @Test
+    fun computesFriendshipRankProgression() {
+        val newbie = com.example.domain.FriendCompanionHelper.computeFriendshipRank(2, 0, 1)
+        assertEquals("Nouvel ami", newbie.titleFr)
+
+        val close = com.example.domain.FriendCompanionHelper.computeFriendshipRank(25, 4, 3)
+        assertEquals("Complice", close.titleFr)
+
+        val best = com.example.domain.FriendCompanionHelper.computeFriendshipRank(80, 10, 10)
+        assertEquals("Meilleur ami", best.titleFr)
+        assertEquals(1f, best.progress)
+    }
+
+    @Test
+    fun usesUserNameInWarmTimeOfDayGreeting() = runBlocking {
+        val morning = com.example.domain.FriendCompanionHelper.warmGreeting("Nova", "Lina", isAr = false, hourOfDay = 9)
+        assertTrue(morning.contains("Nova"))
+        assertTrue(morning.contains("Lina"))
+        assertTrue(morning.contains("Bonjour"))
+
+        val eveningAr = com.example.domain.FriendCompanionHelper.warmGreeting("نور", "سارة", isAr = true, hourOfDay = 20)
+        assertTrue(eveningAr.contains("نور"))
+        assertTrue(eveningAr.contains("سارة"))
+        assertTrue(eveningAr.contains("مساء الخير"))
+    }
+
+    @Test
+    fun checklistHelperParsesTogglesAddsRemovesAndSummarizes() {
+        var content = ChecklistHelper.addItem("", "Pain")
+        content = ChecklistHelper.addItem(content, "Lait")
+        assertTrue(ChecklistHelper.hasChecklist(content))
+        assertEquals("0/2", ChecklistHelper.progressSummary(content))
+
+        content = ChecklistHelper.toggleItemAt(content, 0)
+        assertEquals("1/2", ChecklistHelper.progressSummary(content))
+        val items = ChecklistHelper.parseItems(content)
+        assertTrue(items[0].isChecked)
+        assertEquals("Lait", items[1].text)
+
+        content = ChecklistHelper.removeItemAt(content, 1)
+        assertEquals("1/1", ChecklistHelper.progressSummary(content))
+    }
+
+    @Test
+    fun detectsRecurringRemindersDailyAndWeekly() = runBlocking {
+        val daily = engine.handleInput("rappelle-moi chaque jour à 8h de prendre mes vitamines", null, "Mémo", "fr")
+        val pendingDaily = daily.pendingAction as? PendingAction.ConfirmReminder
+        assertNotNull(pendingDaily)
+        assertEquals("DAILY", pendingDaily!!.recurrenceRule)
+        assertTrue(daily.text.contains("chaque jour"))
+
+        val weekly = engine.handleInput("rappelle-moi chaque semaine lundi à 9h la réunion", null, "Mémo", "fr")
+        val pendingWeekly = weekly.pendingAction as? PendingAction.ConfirmReminder
+        assertNotNull(pendingWeekly)
+        assertEquals("WEEKLY", pendingWeekly!!.recurrenceRule)
+    }
+
+    @Test
+    fun detectsTimersAndAlarmsInFrenchAndArabic() = runBlocking {
+        val timerFr = engine.handleInput("mets un minuteur de 5 minutes", null, "Mémo", "fr")
+        assertEquals(300, timerFr.timerSeconds)
+
+        val timerAr = engine.handleInput("مؤقت 2 دقائق", null, "ميمو", "ar")
+        assertEquals(120, timerAr.timerSeconds)
+
+        val alarmFr = engine.handleInput("alarme à 7h30", null, "Mémo", "fr")
+        assertEquals(7, alarmFr.alarmHour)
+        assertEquals(30, alarmFr.alarmMinute)
+
+        val alarmAr = engine.handleInput("منبه الساعة 6:45", null, "ميمو", "ar")
+        assertEquals(6, alarmAr.alarmHour)
+        assertEquals(45, alarmAr.alarmMinute)
+    }
+
+    @Test
+    fun detectsCallSmsShareAndShoppingListCommands() = runBlocking {
+        val dial = engine.handleInput("appelle 0612345678", null, "Mémo", "fr")
+        assertEquals("0612345678", dial.dialTarget)
+
+        val sms = engine.handleInput("envoie un sms à 0612345678 : j'arrive", null, "Mémo", "fr")
+        assertEquals("0612345678", sms.smsTarget)
+        assertEquals("j'arrive", sms.smsBody)
+
+        val share = engine.handleInput("partage : RDV demain à 14h", null, "Mémo", "fr")
+        assertEquals("RDV demain à 14h", share.shareText)
+
+        val listFr = engine.handleInput("ajoute lait, pain et pommes à ma liste de courses", null, "Mémo", "fr")
+        assertEquals(listOf("Lait", "Pain", "Pommes"), listFr.checklistItemsToAdd)
+
+        val listAr = engine.handleInput("أضف حليب وخبز إلى قائمة التسوق", null, "ميمو", "ar")
+        assertEquals(listOf("حليب", "خبز"), listAr.checklistItemsToAdd)
     }
 }

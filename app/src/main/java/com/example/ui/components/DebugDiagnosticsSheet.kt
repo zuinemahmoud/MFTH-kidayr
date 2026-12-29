@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -54,6 +55,7 @@ fun DebugDiagnosticsSheet(
     voiceState: VoiceUiState,
     llmState: LlmEngineState,
     isArabic: Boolean,
+    assistantName: String = "Mémo",
     onDismiss: () -> Unit,
     onTestTts: () -> Unit,
     onTestStt: () -> Unit,
@@ -64,7 +66,7 @@ fun DebugDiagnosticsSheet(
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val fmt = SimpleDateFormat("HH:mm:ss", Locale.FRANCE)
+    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.FRANCE) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -170,7 +172,7 @@ fun DebugDiagnosticsSheet(
             ) {
                 Button(
                     onClick = {
-                        clipboard.setText(AnnotatedString(AppDiagnostics.formatForClipboard(context)))
+                        clipboard.setText(AnnotatedString(AppDiagnostics.formatForClipboard(context, assistantName)))
                         onLogsCopied()
                     },
                     modifier = Modifier

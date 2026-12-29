@@ -20,16 +20,47 @@ import java.util.Calendar
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ReminderScheduler.ensureNotificationChannel(context)
         val isSummary = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_EVENING_SUMMARY, false)
+        val isDailyRitual = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_DAILY_RITUAL, false)
+        val recurrenceRule = intent.getStringExtra(ReminderScheduler.EXTRA_RECURRENCE_RULE) ?: "NONE"
+        val pendingResult = goAsync()
 
-        if (isSummary) {
-            val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val app = context.applicationContext as MemoApplication
-                    val prefs = app.container.preferences.settingsFlow.first()
-                    if (!prefs.eveningSummaryEnabled) return@launch
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val app = context.applicationContext as? MemoApplication
+                val prefs = app?.container?.preferences?.settingsFlow?.first()
+                val companionName = prefs?.assistantName?.ifBlank { "Mémo" } ?: "Mémo"
+                val userName = prefs?.userDisplayName?.trim().orEmpty()
+                val isAr = prefs?.appLanguage?.lowercase()?.startsWith("ar") == true
+                ReminderScheduler.ensureNotificationChannel(context, companionName)
+
+                if (isDailyRitual) {
+                    if (prefs == null || !prefs.ritualNotificationEnabled) return@launch
+                    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    val title = if (isAr) {
+                        if (hour < 16) "صباح الخير · $companionName" else "مساء الخير · $companionName"
+                    } else {
+                        if (hour < 16) "Petit coucou du matin · $companionName" else "Petit point du soir · $companionName"
+                    }
+                    val body = if (isAr) {
+                        val hello = if (userName.isNotEmpty()) "كيف حالك اليوم يا $userName؟" else "كيف حالك اليوم؟"
+                        if (hour < 16) "$hello شاركني مزاجك لنبدأ اليوم معاً." else "$hello خذ لحظة لتخبرني كيف مضى يومك."
+                    } else {
+                        val hello = if (userName.isNotEmpty()) "Comment te sens-tu $userName ?" else "Comment te sens-tu ?"
+                        if (hour < 16) "$hello Viens faire ton petit check-in du matin." else "$hello Prends une minute pour faire le point sur ta journée."
+                    }
+                    postNotification(context, 900_002, title, body)
+                    ReminderScheduler.scheduleDailyRitual(
+                        context = context,
+                        enabled = true,
+                        hour = prefs.ritualHour,
+                        minute = prefs.ritualMinute,
+                    )
+                    return@launch
+                }
+
+                if (isSummary) {
+                    if (prefs == null || !prefs.eveningSummaryEnabled) return@launch
 
                     val startOfDay = Calendar.getInstance().apply {
                         set(Calendar.HOUR_OF_DAY, 0)
@@ -41,30 +72,65 @@ class ReminderReceiver : BroadcastReceiver() {
                     val todayNotes = app.container.repository.getAllNotesSync()
                         .filter { !it.isDeleted && it.createdAt >= startOfDay }
 
-                    val summaryText = if (todayNotes.isEmpty()) {
-                        "Aucune nouvelle fiche aujourd’hui. Bonne soirée !"
+                    val notifTitle = if (isAr) "ملخص المساء · $companionName" else "Récap du soir · $companionName"
+                    val summaryText = if (isAr) {
+                        if (todayNotes.isEmpty()) {
+                            "لم تُضف ملاحظات جديدة اليوم. أتمنى لك مساءً هادئاً!"
+                        } else {
+                            "${todayNotes.size} ملاحظة أُضيفت اليوم: ${todayNotes.take(3).joinToString("، ") { it.title }}"
+                        }
                     } else {
-                        "${todayNotes.size} fiche${if (todayNotes.size > 1) "s" else ""} ajoutée${if (todayNotes.size > 1) "s" else ""} aujourd’hui : ${todayNotes.take(3).joinToString(", ") { it.title }}"
+                        if (todayNotes.isEmpty()) {
+                            "Aucune nouvelle fiche aujourd’hui. Passe une douce soirée !"
+                        } else {
+                            "${todayNotes.size} fiche${if (todayNotes.size > 1) "s" else ""} ajoutée${if (todayNotes.size > 1) "s" else ""} aujourd’hui : ${todayNotes.take(3).joinToString(", ") { it.title }}"
+                        }
                     }
-                    postNotification(context, 900_001, "Récapitulatif du soir", summaryText)
-                    // Reschedule for tomorrow
+                    postNotification(context, 900_001, notifTitle, summaryText)
                     ReminderScheduler.scheduleEveningSummary(
                         context,
                         true,
                         prefs.eveningSummaryHour,
                         prefs.eveningSummaryMinute,
                     )
-                } finally {
-                    pendingResult.finish()
+                    return@launch
                 }
-            }
-            return
-        }
 
-        val noteId = intent.getLongExtra(ReminderScheduler.EXTRA_NOTE_ID, 0L)
-        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Rappel Mémo"
-        val content = intent.getStringExtra(ReminderScheduler.EXTRA_CONTENT).orEmpty()
-        postNotification(context, noteId.toInt(), title, content.ifBlank { "Tu m’as demandé de te rappeler ceci." })
+                val noteId = intent.getLongExtra(ReminderScheduler.EXTRA_NOTE_ID, 0L)
+                val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE)
+                    ?: if (isAr) "تذكير · $companionName" else "Rappel · $companionName"
+                val content = intent.getStringExtra(ReminderScheduler.EXTRA_CONTENT).orEmpty()
+                val fallback = if (isAr) "طلبت مني أن أذكّرك بهذا." else "Tu m’as demandé de te rappeler ceci."
+                postNotification(context, noteId.toInt(), title, content.ifBlank { fallback })
+
+                val effectiveRule = if (recurrenceRule != "NONE") {
+                    recurrenceRule
+                } else {
+                    app?.container?.repository?.getNoteById(noteId)?.recurrenceRule ?: "NONE"
+                }
+                if (effectiveRule == "DAILY" || effectiveRule == "WEEKLY") {
+                    val repo = app?.container?.repository
+                    val note = repo?.getNoteById(noteId)
+                    if (note != null && !note.isDeleted) {
+                        val base = note.reminderAt ?: System.currentTimeMillis()
+                        val next = ReminderScheduler.nextRecurrenceMillis(base, effectiveRule)
+                        if (next != null) {
+                            repo.saveNote(note.copy(reminderAt = next, recurrenceRule = effectiveRule))
+                            ReminderScheduler.scheduleReminder(
+                                context = context,
+                                noteId = note.id,
+                                title = note.title,
+                                content = note.content,
+                                triggerAtMillis = next,
+                                recurrenceRule = effectiveRule,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     private fun postNotification(context: Context, id: Int, title: String, content: String) {

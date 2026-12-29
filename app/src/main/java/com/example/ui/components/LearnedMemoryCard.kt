@@ -42,6 +42,7 @@ import com.example.domain.LearnedFact
 fun LearnedMemoryCard(
     assistantName: String,
     facts: List<LearnedFact>,
+    isArabic: Boolean = false,
     onAddFact: (String, String) -> Unit,
     onRemoveFact: (String) -> Unit,
     onClearAll: () -> Unit,
@@ -75,7 +76,10 @@ fun LearnedMemoryCard(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                     )
-                    Text("Mémoire adaptative", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (isArabic) "الذاكرة التكيفية" else "Mémoire adaptative",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
                 }
 
                 OutlinedButton(
@@ -84,12 +88,16 @@ fun LearnedMemoryCard(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Ajouter")
+                    Text(if (isArabic) "إضافة" else "Ajouter")
                 }
             }
 
             Text(
-                text = "Ce que $assistantName a appris au fil du temps (préférences, travail, proches, habitudes). Tout reste à 100% sur ton appareil.",
+                text = if (isArabic) {
+                    "ما تعلّمه $assistantName مع الوقت (التفضيلات، العمل، العائلة، العادات). يبقى 100٪ على هاتفك."
+                } else {
+                    "Ce que $assistantName a appris au fil du temps (préférences, travail, proches, habitudes). Tout reste à 100% sur ton appareil."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -101,7 +109,11 @@ fun LearnedMemoryCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Aucun fait mémorisé pour l’instant. Dis-lui spontanément « J'adore le café sans sucre » ou « Mon fils s'appelle Lucas », il l'apprendra automatiquement !",
+                        text = if (isArabic) {
+                            "لا توجد ذكريات بعد. قل له تلقائياً « أحب القهوة بدون سكر » أو « اسمي كريم » وسيتذكرك دائماً!"
+                        } else {
+                            "Aucun fait mémorisé pour l’instant. Dis-lui spontanément « J'adore le café sans sucre » ou « Mon fils s'appelle Lucas », il l'apprendra automatiquement !"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -118,7 +130,7 @@ fun LearnedMemoryCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -135,11 +147,10 @@ fun LearnedMemoryCard(
                                 }
                                 IconButton(
                                     onClick = { onRemoveFact(item.id) },
-                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Supprimer ce souvenir",
+                                        contentDescription = if (isArabic) "حذف هذه الذكرى" else "Supprimer ce souvenir",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -159,7 +170,7 @@ fun LearnedMemoryCard(
                     ) {
                         Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Effacer la mémoire apprise")
+                        Text(if (isArabic) "مسح الذاكرة المتعلّمة" else "Effacer la mémoire apprise")
                     }
                 }
             }
@@ -168,24 +179,33 @@ fun LearnedMemoryCard(
 
     if (showAddDialog) {
         var newFact by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf("Préférences") }
-        val categoryOptions = listOf("Préférences", "Entourage", "Travail", "Habitudes", "Divers")
+        var category by remember { mutableStateOf(if (isArabic) "التفضيلات" else "Préférences") }
+        val categoryOptions = if (isArabic) {
+            listOf("التفضيلات", "العائلة", "العمل", "العادات", "متفرقات")
+        } else {
+            listOf("Préférences", "Entourage", "Travail", "Habitudes", "Divers")
+        }
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Apprendre un nouveau fait") },
+            title = { Text(if (isArabic) "تعلّم معلومة جديدة" else "Apprendre un nouveau fait") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = newFact,
                         onValueChange = { newFact = it },
-                        label = { Text("Information à retenir") },
-                        placeholder = { Text("Ex: Préfère les réunions le matin") },
+                        label = { Text(if (isArabic) "المعلومة للحفظ" else "Information à retenir") },
+                        placeholder = {
+                            Text(
+                                if (isArabic) "مثال: أفضّل الاجتماعات في الصباح"
+                                else "Ex: Préfère les réunions le matin"
+                            )
+                        },
                         singleLine = false,
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text("Catégorie :", style = MaterialTheme.typography.labelMedium)
+                    Text(if (isArabic) "التصنيف :" else "Catégorie :", style = MaterialTheme.typography.labelMedium)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -210,11 +230,11 @@ fun LearnedMemoryCard(
                     },
                     enabled = newFact.isNotBlank(),
                 ) {
-                    Text("Enregistrer")
+                    Text(if (isArabic) "حفظ" else "Enregistrer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) { Text("Annuler") }
+                TextButton(onClick = { showAddDialog = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }
@@ -222,8 +242,16 @@ fun LearnedMemoryCard(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("Réinitialiser la mémoire ?") },
-            text = { Text("Tous les faits appris sur toi seront supprimés. Tes fiches et ton journal ne seront pas affectés.") },
+            title = { Text(if (isArabic) "مسح الذاكرة المتعلّمة؟" else "Réinitialiser la mémoire ?") },
+            text = {
+                Text(
+                    if (isArabic) {
+                        "سيتم حذف جميع الذكريات المتعلّمة عنك. لن تتأثر ملاحظاتك أو سجل المحادثات."
+                    } else {
+                        "Tous les faits appris sur toi seront supprimés. Tes fiches et ton journal ne seront pas affectés."
+                    }
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -232,11 +260,11 @@ fun LearnedMemoryCard(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("Tout effacer")
+                    Text(if (isArabic) "مسح الكل" else "Tout effacer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("Annuler") }
+                TextButton(onClick = { showClearDialog = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }

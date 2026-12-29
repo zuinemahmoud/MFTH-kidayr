@@ -140,4 +140,123 @@ object DeviceActionHelper {
             false to (if (isArabic) "تعذر فتح المتصفح: ${e.localizedMessage ?: "خطأ"}" else "Impossible d’ouvrir le navigateur : ${e.localizedMessage ?: "erreur"}")
         }
     }
+
+    fun setTimer(context: Context, seconds: Int, label: String?, isArabic: Boolean = false): Pair<Boolean, String> {
+        val safeSeconds = seconds.coerceAtLeast(1)
+        val cleanLabel = label?.trim().orEmpty().ifBlank { if (isArabic) "مؤقت" else "Minuteur" }
+        return try {
+            val intent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(android.provider.AlarmClock.EXTRA_LENGTH, safeSeconds)
+                putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, cleanLabel)
+                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                val formatted = formatDuration(safeSeconds, isArabic)
+                true to (if (isArabic) "ضبطت مؤقتاً لمدة $formatted." else "Minuteur réglé pour $formatted.")
+            } else {
+                false to (if (isArabic) "لم أجد تطبيق الساعة على جهازك." else "Aucune application d’horloge disponible pour le minuteur.")
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر ضبط المؤقت: ${e.localizedMessage ?: "خطأ"}" else "Impossible de régler le minuteur : ${e.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    fun setAlarm(context: Context, hour: Int, minute: Int, label: String?, isArabic: Boolean = false): Pair<Boolean, String> {
+        val safeH = hour.coerceIn(0, 23)
+        val safeM = minute.coerceIn(0, 59)
+        val cleanLabel = label?.trim().orEmpty().ifBlank { if (isArabic) "منبه" else "Réveil" }
+        val timeStr = "%02d:%02d".format(java.util.Locale.US, safeH, safeM)
+        return try {
+            val intent = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(android.provider.AlarmClock.EXTRA_HOUR, safeH)
+                putExtra(android.provider.AlarmClock.EXTRA_MINUTES, safeM)
+                putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, cleanLabel)
+                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true to (if (isArabic) "ضبطت المنبه الساعة $timeStr." else "Alarme réglée pour $timeStr.")
+            } else {
+                false to (if (isArabic) "لم أجد تطبيق الساعة على جهازك." else "Aucune application d’horloge disponible pour l’alarme.")
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر ضبط المنبه: ${e.localizedMessage ?: "خطأ"}" else "Impossible de régler l’alarme : ${e.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    fun openDialer(context: Context, rawTarget: String, isArabic: Boolean = false): Pair<Boolean, String> {
+        val digits = rawTarget.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        return try {
+            val uri = if (digits.isNotEmpty()) Uri.parse("tel:$digits") else Uri.parse("tel:")
+            val intent = Intent(Intent.ACTION_DIAL, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true to if (digits.isNotEmpty()) {
+                if (isArabic) "أفتح الهاتف للاتصال بـ $digits." else "J’ouvre le téléphone pour appeler $digits."
+            } else {
+                if (isArabic) "أفتح تطبيق الهاتف." else "J’ouvre le téléphone."
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح تطبيق الهاتف." else "Impossible d’ouvrir le téléphone.")
+        }
+    }
+
+    fun openSms(context: Context, rawTarget: String, body: String?, isArabic: Boolean = false): Pair<Boolean, String> {
+        val digits = rawTarget.filter { it.isDigit() || it == '+' }
+        return try {
+            val uri = if (digits.isNotEmpty()) Uri.parse("smsto:$digits") else Uri.parse("smsto:")
+            val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+                if (!body.isNullOrBlank()) putExtra("sms_body", body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true to (if (isArabic) "أفتح تطبيق الرسائل." else "J’ouvre les messages.")
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح تطبيق الرسائل." else "Impossible d’ouvrir les messages.")
+        }
+    }
+
+    fun shareText(context: Context, text: String, isArabic: Boolean = false): Pair<Boolean, String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            return false to (if (isArabic) "لا يوجد نص للمشاركة." else "Rien à partager pour l’instant.")
+        }
+        return try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, clean)
+            }
+            val chooser = Intent.createChooser(
+                send,
+                if (isArabic) "مشاركة عبر" else "Partager avec",
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true to (if (isArabic) "أفتح نافذة المشاركة." else "J’ouvre le menu de partage.")
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح نافذة المشاركة." else "Impossible d’ouvrir le partage.")
+        }
+    }
+
+    fun formatDuration(totalSeconds: Int, isArabic: Boolean = false): String {
+        val h = totalSeconds / 3600
+        val m = (totalSeconds % 3600) / 60
+        val s = totalSeconds % 60
+        val parts = mutableListOf<String>()
+        if (isArabic) {
+            if (h > 0) parts += "$h ساعة"
+            if (m > 0) parts += "$m دقيقة"
+            if (s > 0 || parts.isEmpty()) parts += "$s ثانية"
+        } else {
+            if (h > 0) parts += "$h h"
+            if (m > 0) parts += "$m min"
+            if (s > 0 || parts.isEmpty()) parts += "$s s"
+        }
+        return parts.joinToString(" ")
+    }
 }

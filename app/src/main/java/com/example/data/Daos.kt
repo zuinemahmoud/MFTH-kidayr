@@ -106,8 +106,14 @@ interface JournalDao {
     @Query("SELECT * FROM journal ORDER BY timestamp ASC")
     fun observeAll(): Flow<List<JournalEntryEntity>>
 
+    @Query("SELECT * FROM journal WHERE threadId = :threadId ORDER BY timestamp ASC")
+    fun observeByThread(threadId: Long): Flow<List<JournalEntryEntity>>
+
     @Query("SELECT * FROM journal ORDER BY timestamp ASC")
     suspend fun getAllSync(): List<JournalEntryEntity>
+
+    @Query("SELECT * FROM journal WHERE threadId = :threadId ORDER BY timestamp ASC")
+    suspend fun getByThreadSync(threadId: Long): List<JournalEntryEntity>
 
     @Query("SELECT COUNT(*) FROM journal")
     fun observeCount(): Flow<Int>
@@ -118,8 +124,35 @@ interface JournalDao {
     @Query("DELETE FROM journal WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM journal WHERE threadId = :threadId")
+    suspend fun clearThread(threadId: Long)
+
     @Query("DELETE FROM journal")
     suspend fun clearAll()
+}
+
+@Dao
+interface ChatThreadDao {
+    @Query("SELECT * FROM chat_threads ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ChatThreadEntity>>
+
+    @Query("SELECT * FROM chat_threads ORDER BY updatedAt DESC")
+    suspend fun getAllSync(): List<ChatThreadEntity>
+
+    @Query("SELECT * FROM chat_threads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ChatThreadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(thread: ChatThreadEntity): Long
+
+    @Query("UPDATE chat_threads SET title = :title, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun rename(id: Long, title: String, updatedAt: Long)
+
+    @Query("UPDATE chat_threads SET updatedAt = :updatedAt WHERE id = :id")
+    suspend fun touch(id: Long, updatedAt: Long)
+
+    @Query("DELETE FROM chat_threads WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao

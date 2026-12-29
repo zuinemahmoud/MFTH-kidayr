@@ -23,6 +23,7 @@ class AppContainer(application: Application) {
         noteDao = database.noteDao(),
         journalDao = database.journalDao(),
         categoryDao = database.categoryDao(),
+        threadDao = database.chatThreadDao(),
     )
     val preferences: MemoPreferences = MemoPreferences(application)
     val commandEngine: CommandEngine = CommandEngine(repository)

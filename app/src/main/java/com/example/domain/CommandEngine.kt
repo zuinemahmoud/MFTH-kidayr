@@ -12,6 +12,7 @@ sealed class PendingAction {
         val category: String,
         val reminderAt: Long,
         val formattedDateFr: String,
+        val recurrenceRule: String = "NONE",
     ) : PendingAction()
 
     data class ConfirmDelete(
@@ -32,6 +33,17 @@ data class CommandReply(
     val appToLaunch: String? = null,
     val webSearchQuery: String? = null,
     val isContinuation: Boolean = false,
+    val newAssistantName: String? = null,
+    val timerSeconds: Int? = null,
+    val timerLabel: String? = null,
+    val alarmHour: Int? = null,
+    val alarmMinute: Int? = null,
+    val alarmLabel: String? = null,
+    val dialTarget: String? = null,
+    val smsTarget: String? = null,
+    val smsBody: String? = null,
+    val shareText: String? = null,
+    val checklistItemsToAdd: List<String>? = null,
 )
 
 class CommandEngine(private val repository: MemoRepository) {
@@ -41,6 +53,7 @@ class CommandEngine(private val repository: MemoRepository) {
         pending: PendingAction?,
         assistantName: String = "Mémo",
         language: String = "fr",
+        userName: String? = null,
     ): CommandReply {
         val input = rawInput.trim()
         val isAr = language.lowercase().startsWith("ar") || containsArabic(input)
@@ -77,6 +90,116 @@ class CommandEngine(private val repository: MemoRepository) {
             )
         }
 
+        // 2b. Live voice/text rename of the companion (French & Arabic)
+        (FriendCompanionHelper.extractRenameTarget(input, norm)
+            ?: FriendCompanionHelper.extractRenameTargetAr(input, arNorm))?.let { newName ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) {
+                    "رائع! من الآن فصاعداً اسمي $newName. يسعدني أن أكون صديقك!"
+                } else {
+                    "Super ! À partir de maintenant, je m’appelle $newName. Ravi d’être ton compagnon !"
+                },
+                newAssistantName = newName,
+                handledByRule = true,
+            )
+        }
+
+        // 2c. Friend companion activities (before app-launch so "lance un dé" / "lance une pièce" don't hit "lance ")
+        if (norm.contains("blague") || norm.contains("fais-moi rire") || norm.contains("fais moi rire") ||
+            arNorm.contains("نكته") || arNorm.contains("اضحكني")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.randomJoke(replyInAr || isAr))
+        }
+        if (norm.contains("motive-moi") || norm.contains("motive moi") || norm.contains("motivation") ||
+            norm.contains("encourage-moi") || norm.contains("encourage moi") || norm.contains("citation") ||
+            arNorm.contains("حفزني") || arNorm.contains("شجعني") || arNorm.contains("اقتباس") || arNorm.contains("تحفيز")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.randomMotivation(userName, replyInAr || isAr))
+        }
+        if (norm.contains("respir") || norm.contains("calme-moi") || norm.contains("calme moi") ||
+            arNorm.contains("تنفس") || arNorm.contains("هديني") || arNorm.contains("هدئني")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.breathingExercise(replyInAr || isAr))
+        }
+        if (norm.contains("pile ou face") || norm.contains("lance une piece") || norm.contains("lance la piece") ||
+            arNorm.contains("عمله") || arNorm.contains("وجه ام ظهر")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.coinFlip(replyInAr || isAr))
+        }
+        if (norm.contains("lance un de") || norm.contains("lancer un de") || norm.contains("jette un de") ||
+            arNorm.contains("نرد") || arNorm.contains("ارمي النرد")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.diceRoll(replyInAr || isAr))
+        }
+        if (norm.contains("question du jour") || norm.contains("pose-moi une question") || norm.contains("pose moi une question") ||
+            arNorm.contains("سوال اليوم") || arNorm.contains("اسالني")
+        ) {
+            return CommandReply(text = FriendCompanionHelper.randomQuestion(replyInAr || isAr))
+        }
+
+        // 2d. Voice timers & alarms (French & Arabic)
+        extractTimerCommand(norm, arNorm)?.let { (seconds, label) ->
+            val useAr = replyInAr || isAr
+            val formatted = DeviceActionHelper.formatDuration(seconds, useAr)
+            return CommandReply(
+                text = if (useAr) "جاري ضبط مؤقت لمدة $formatted." else "Je lance un minuteur de $formatted.",
+                timerSeconds = seconds,
+                timerLabel = label,
+                handledByRule = true,
+            )
+        }
+        extractAlarmCommand(norm, arNorm)?.let { (hour, minute, label) ->
+            val useAr = replyInAr || isAr
+            val hhmm = "%02d:%02d".format(Locale.US, hour, minute)
+            return CommandReply(
+                text = if (useAr) "جاري ضبط منبه الساعة $hhmm." else "Je règle une alarme pour $hhmm.",
+                alarmHour = hour,
+                alarmMinute = minute,
+                alarmLabel = label,
+                handledByRule = true,
+            )
+        }
+
+        // 2e. Call / SMS / Share shortcuts (Play-policy compliant intents only)
+        extractShareCommand(input, norm, arNorm)?.let { shareBody ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أفتح نافذة المشاركة." else "J’ouvre le partage pour ce texte.",
+                shareText = shareBody,
+                handledByRule = true,
+            )
+        }
+        extractSmsCommand(input, norm, arNorm)?.let { (target, body) ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أفتح تطبيق الرسائل." else "J’ouvre tes messages.",
+                smsTarget = target,
+                smsBody = body,
+                handledByRule = true,
+            )
+        }
+        extractDialCommand(input, norm, arNorm)?.let { target ->
+            val useAr = replyInAr || isAr
+            val display = target.ifBlank { if (useAr) "الهاتف" else "le clavier" }
+            return CommandReply(
+                text = if (useAr) "أفتح الاتصال: $display." else "J’ouvre l’appel vers $display.",
+                dialTarget = target,
+                handledByRule = true,
+            )
+        }
+
+        // 2f. Shopping / checklist items ("ajoute lait et pain à ma liste de courses")
+        extractChecklistItems(input, norm, arNorm)?.let { items ->
+            val useAr = replyInAr || isAr
+            val preview = items.joinToString(if (useAr) "، " else ", ")
+            return CommandReply(
+                text = if (useAr) "أضفت إلى قائمة التسوق: $preview." else "J’ajoute à ta liste de courses : $preview.",
+                checklistItemsToAdd = items,
+                handledByRule = true,
+            )
+        }
+
         // 3. Fast device actions: Open apps (French & Arabic)
         (extractAppToLaunch(input, norm) ?: extractAppToLaunchAr(input, arNorm))?.let { appName ->
             return CommandReply(
@@ -93,6 +216,11 @@ class CommandEngine(private val repository: MemoRepository) {
                 webSearchQuery = searchQuery,
                 handledByRule = true,
             )
+        }
+
+        // 4b. Quick safe mental math (instant offline!)
+        FriendCompanionHelper.tryEvaluateMath(input, norm, arNorm, replyInAr || isAr)?.let { mathReply ->
+            return CommandReply(text = mathReply, handledByRule = true)
         }
 
         // 5. Ultra-fast instant answers: Current time & date (< 1 ms latency!)
@@ -120,20 +248,21 @@ class CommandEngine(private val repository: MemoRepository) {
             return CommandReply(if (useAr) "اليوم هو $capitalized." else "Nous sommes le $capitalized.")
         }
 
-        // 6. Instant greeting & identity
+        // 6. Instant warm friend greeting, small talk & identity
         if (isGreeting(norm) || isGreetingAr(arNorm)) {
             val useAr = replyInAr || isGreetingAr(arNorm)
-            return CommandReply(
-                if (useAr) "مرحباً! أنا $assistantName. ماذا تريد أن أسجل أو أبحث أو أفتح؟"
-                else "Bonjour ! Je suis $assistantName. Que veux-tu noter, chercher ou ouvrir ?"
-            )
+            return CommandReply(FriendCompanionHelper.warmGreeting(assistantName, userName, useAr))
+        }
+
+        FriendCompanionHelper.friendSmallTalkReply(norm, arNorm, assistantName, userName, replyInAr || isAr)?.let { reply ->
+            return CommandReply(text = reply, handledByRule = true)
         }
 
         if (isIdentityQuery(norm) || isIdentityQueryAr(arNorm)) {
             val useAr = replyInAr || isIdentityQueryAr(arNorm)
             return CommandReply(
-                if (useAr) "أنا $assistantName، رفيقك الصوتي الذكي ومفكرتك الشخصية."
-                else "Je suis $assistantName, ton compagnon vocal autonome et post-it intelligent."
+                if (useAr) "أنا $assistantName، صديقك ورفيقك الصوتي الشخصي. يمكنك تغيير اسمي متى شئت بالضغط على اسمي في الأعلى أو بقول: « غيّر اسمك إلى… »."
+                else "Je suis $assistantName, ton compagnon ami et mémoire vocale. Tu peux me renommer quand tu veux en appuyant sur mon nom en haut ou en disant : « appelle-toi… »."
             )
         }
 
@@ -162,21 +291,27 @@ class CommandEngine(private val repository: MemoRepository) {
             )
         }
 
-        // 8. Reminder creation (ALWAYS repeats understood date before saving!)
+        // 8. Reminder creation (ALWAYS repeats understood date before saving, supports DAILY / WEEKLY!)
         extractReminderBody(input, norm)?.let { body ->
-            val parsed = FrenchDateParser.parse(body)
+            val (recurrenceRule, strippedBody) = extractRecurrenceRule(body)
+            val parsed = FrenchDateParser.parse(strippedBody)
                 ?: return CommandReply(
                     if (replyInAr) "لم أفهم تاريخ التذكير. جرب مثلاً: « rappelle-moi demain à 10h »."
-                    else "Je n’ai pas compris la date du rappel. Essaie par exemple : « rappelle-moi demain à 10h d’appeler le dentiste »."
+                    else "Je n’ai pas compris la date du rappel. Essaie par exemple : « rappelle-moi demain à 10h d’appeler le dentiste » ou « chaque jour à 8h de prendre mes vitamines »."
                 )
             val cleanContent = parsed.cleanedText.ifBlank { if (replyInAr) "تذكير" else "Rappel" }
             val title = buildShortTitle(cleanContent)
             val category = guessCategory(cleanContent)
+            val freqLabel = when (recurrenceRule) {
+                "DAILY" -> if (replyInAr) " (يومياً)" else " (chaque jour)"
+                "WEEKLY" -> if (replyInAr) " (أسبوعياً)" else " (chaque semaine)"
+                else -> ""
+            }
             return CommandReply(
                 text = if (replyInAr) {
-                    "فهمت: « $title » بتاريخ ${parsed.formattedFr}. هل تؤكد إنشاء هذا التذكير؟"
+                    "فهمت: « $title » بتاريخ ${parsed.formattedFr}$freqLabel. هل تؤكد إنشاء هذا التذكير؟"
                 } else {
-                    "J’ai compris : « $title » pour ${parsed.formattedFr}. Tu confirmes que je crée ce rappel ?"
+                    "J’ai compris : « $title » pour ${parsed.formattedFr}$freqLabel. Tu confirmes que je crée ce rappel ?"
                 },
                 pendingAction = PendingAction.ConfirmReminder(
                     title = title,
@@ -184,6 +319,7 @@ class CommandEngine(private val repository: MemoRepository) {
                     category = category,
                     reminderAt = parsed.epochMillis,
                     formattedDateFr = parsed.formattedFr,
+                    recurrenceRule = recurrenceRule,
                 ),
             )
         }
@@ -282,13 +418,19 @@ class CommandEngine(private val repository: MemoRepository) {
                         category = pending.category,
                         reminderAt = pending.reminderAt,
                         colorKey = colorKey,
+                        recurrenceRule = pending.recurrenceRule,
                     )
                 )
+                val freqSuffix = when (pending.recurrenceRule) {
+                    "DAILY" -> if (isAr) " (يومياً)" else " (chaque jour)"
+                    "WEEKLY" -> if (isAr) " (أسبوعياً)" else " (chaque semaine)"
+                    else -> ""
+                }
                 CommandReply(
                     text = if (isAr) {
-                        "تم الحفظ. سأذكّرك بـ « ${pending.title} » في ${pending.formattedDateFr}."
+                        "تم الحفظ. سأذكّرك بـ « ${pending.title} » في ${pending.formattedDateFr}$freqSuffix."
                     } else {
-                        "C’est enregistré. Je te rappellerai « ${pending.title} » ${pending.formattedDateFr}."
+                        "C’est enregistré. Je te rappellerai « ${pending.title} » ${pending.formattedDateFr}$freqSuffix."
                     },
                     linkedNoteId = id,
                     clearPending = true,
@@ -583,6 +725,151 @@ class CommandEngine(private val repository: MemoRepository) {
         val candidate = if (firstSentence.isNotEmpty()) firstSentence else singleLine
         val truncated = if (candidate.length <= 44) candidate else candidate.take(41).substringBeforeLast(" ").ifBlank { candidate.take(41) } + "…"
         return truncated.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.FRANCE) else it.toString() }
+    }
+
+    private fun extractRecurrenceRule(rawBody: String): Pair<String, String> {
+        val dailyPatterns = listOf(
+            Regex("""\b(chaque\s+jour|tous\s+les\s+jours|quotidiennement|chaque\s+matin|chaque\s+soir)\b""", RegexOption.IGNORE_CASE),
+            Regex("""(كل\s+يوم|يوميا|يومياً)"""),
+        )
+        for (regex in dailyPatterns) {
+            if (regex.containsMatchIn(rawBody)) {
+                val cleaned = rawBody.replace(regex, " ").replace(Regex("\\s+"), " ").trim()
+                val withFallback = if (Regex("""\b(demain|aujourd|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+                    cleaned
+                } else {
+                    "aujourd'hui $cleaned"
+                }
+                return "DAILY" to withFallback
+            }
+        }
+        val weeklyPatterns = listOf(
+            Regex("""\b(chaque\s+semaine|toutes\s+les\s+semaines|hebdomadaire)\b""", RegexOption.IGNORE_CASE),
+            Regex("""(كل\s+اسبوع|كل\s+أسبوع|اسبوعيا|أسبوعياً)"""),
+        )
+        for (regex in weeklyPatterns) {
+            if (regex.containsMatchIn(rawBody)) {
+                val cleaned = rawBody.replace(regex, " ").replace(Regex("\\s+"), " ").trim()
+                val withFallback = if (Regex("""\b(demain|aujourd|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+                    cleaned
+                } else {
+                    "aujourd'hui $cleaned"
+                }
+                return "WEEKLY" to withFallback
+            }
+        }
+        return "NONE" to rawBody
+    }
+
+    private fun extractTimerCommand(norm: String, arNorm: String): Pair<Int, String?>? {
+        val isFrTimer = Regex("""\b(minuteur|chrono|timer|compte a rebours)\b""").containsMatchIn(norm)
+        val isArTimer = arNorm.contains("موقت") || arNorm.contains("مؤقت") || arNorm.contains("تايمر") || arNorm.contains("عد تنازلي")
+        if (!isFrTimer && !isArTimer) return null
+
+        var totalSeconds = 0
+        val hourMatch = Regex("""(\d+)\s*(?:heures?|h\b|ساعه|ساعات|ساعتين)""").find(if (isArTimer) arNorm else norm)
+        val minMatch = Regex("""(\d+)\s*(?:minutes?|min\b|دقيقه|دقايق|دقائق|دقيقتين)""").find(if (isArTimer) arNorm else norm)
+        val secMatch = Regex("""(\d+)\s*(?:secondes?|sec\b|s\b|ثانيه|ثواني)""").find(if (isArTimer) arNorm else norm)
+        hourMatch?.groupValues?.get(1)?.toIntOrNull()?.let { totalSeconds += it * 3600 }
+        minMatch?.groupValues?.get(1)?.toIntOrNull()?.let { totalSeconds += it * 60 }
+        secMatch?.groupValues?.get(1)?.toIntOrNull()?.let { totalSeconds += it }
+
+        if (totalSeconds <= 0) {
+            if (norm.contains("une minute") || arNorm.contains("دقيقه")) totalSeconds = 60
+            else if (norm.contains("une heure") || arNorm.contains("ساعه")) totalSeconds = 3600
+        }
+        if (totalSeconds <= 0) return null
+        return totalSeconds to null
+    }
+
+    private fun extractAlarmCommand(norm: String, arNorm: String): Triple<Int, Int, String?>? {
+        val isFrAlarm = Regex("""\b(alarme|reveil)\b""").containsMatchIn(norm)
+        val isArAlarm = arNorm.contains("منبه") || arNorm.contains("ايقظني")
+        if (!isFrAlarm && !isArAlarm) return null
+
+        val source = if (isArAlarm) arNorm else norm
+        val match = Regex("""(\d{1,2})\s*(?:h|:)\s*(\d{1,2})?""").find(source)
+            ?: Regex("""(?:الساعه|ساعه|a)\s*(\d{1,2})(?:\s*(\d{2}))?""").find(source)
+            ?: return null
+        val hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return Triple(hour, minute, null)
+    }
+
+    private fun extractDialCommand(original: String, norm: String, arNorm: String): String? {
+        val frPrefixes = listOf("appelle le ", "appelle ", "telephone a ", "telephoner a ", "composer ", "compose ")
+        for (p in frPrefixes) {
+            if (norm.startsWith(p)) {
+                val target = original.drop(p.length).trim(' ', ':', '.', '!')
+                if (target.isNotEmpty()) return target
+            }
+        }
+        val arPrefixes = listOf("اتصل ب ", "اتصل بـ", "اتصل على ", "اتصل علي ", "اتصل ")
+        for (p in arPrefixes) {
+            if (arNorm.startsWith(p)) {
+                val target = original.drop(p.length).trim(' ', ':', '.', '!', '؟')
+                if (target.isNotEmpty()) return target
+            }
+        }
+        return null
+    }
+
+    private fun extractSmsCommand(original: String, norm: String, arNorm: String): Pair<String, String?>? {
+        val frMatch = Regex("""^(?:envoie\s+un\s+)?(?:sms|message)\s+(?:a|au)\s+(.+)$""").find(norm)
+        if (frMatch != null) {
+            val raw = frMatch.groupValues[1].trim()
+            val parts = raw.split(Regex("""\s*(?::|pour dire|disant)\s*"""), limit = 2)
+            val target = parts.getOrNull(0).orEmpty().trim()
+            val body = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            if (target.isNotEmpty()) return target to body
+        }
+        val arMatch = Regex("""^(?:ارسل\s+)?رساله\s+(?:الي|إلى|ل)\s*(.+)$""").find(arNorm)
+        if (arMatch != null) {
+            val raw = arMatch.groupValues[1].trim()
+            val parts = raw.split(Regex("""\s*:\s*"""), limit = 2)
+            val target = parts.getOrNull(0).orEmpty().trim()
+            val body = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            if (target.isNotEmpty()) return target to body
+        }
+        return null
+    }
+
+    private fun extractShareCommand(original: String, norm: String, arNorm: String): String? {
+        val frPrefixes = listOf("partage ca : ", "partage ca: ", "partage ca ", "partage : ", "partage: ", "partage ")
+        for (p in frPrefixes) {
+            if (norm.startsWith(p)) {
+                val text = original.drop(p.length).trim(' ', ':', '.', '!')
+                if (text.isNotEmpty()) return text
+            }
+        }
+        val arPrefixes = listOf("شارك هذا : ", "شارك هذا ", "شارك : ", "شارك ")
+        for (p in arPrefixes) {
+            if (arNorm.startsWith(p)) {
+                val text = original.drop(p.length).trim(' ', ':', '.', '!', '؟')
+                if (text.isNotEmpty()) return text
+            }
+        }
+        return null
+    }
+
+    private fun extractChecklistItems(original: String, norm: String, arNorm: String): List<String>? {
+        val frListMatch = Regex("""^(?:ajoute|mets)\s+(.+?)\s+(?:a|dans|sur)\s+(?:ma\s+)?liste\s+de\s+courses$""").find(norm)
+        val frDirectMatch = Regex("""^(?:liste\s+de\s+courses|courses)\s*:\s*(.+)$""").find(norm)
+        val arListMatch = Regex("""^(?:اضف|أضف)\s+(.+?)\s+(?:الي|إلى|في)\s+قا[يئ]مه\s+التسوق$""").find(arNorm)
+        val arDirectMatch = Regex("""^قا[يئ]مه\s+التسوق\s*:\s*(.+)$""").find(arNorm)
+
+        val rawItems = frListMatch?.groupValues?.get(1)
+            ?: frDirectMatch?.groupValues?.get(1)
+            ?: arListMatch?.groupValues?.get(1)
+            ?: arDirectMatch?.groupValues?.get(1)
+            ?: return null
+
+        val items = rawItems.split(Regex("""\s*(?:,|;|،|\bet\b|\bو\b)\s*|\s+و(?=\S)"""))
+            .map { it.trim(' ', '.', '!', '؟', ':') }
+            .filter { it.isNotEmpty() }
+            .map { item -> item.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.FRANCE) else it.toString() } }
+        return items.takeIf { it.isNotEmpty() }
     }
 
     private fun guessCategory(text: String): String {

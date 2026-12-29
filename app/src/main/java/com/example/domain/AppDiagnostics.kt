@@ -85,7 +85,7 @@ object AppDiagnostics {
         }
     }
 
-    fun formatForClipboard(context: Context): String {
+    fun formatForClipboard(context: Context, assistantName: String = "Mémo"): String {
         val snap = _snapshot.value
         val memInfo = ActivityManager.MemoryInfo()
         runCatching {
@@ -96,7 +96,7 @@ object AppDiagnostics {
         val totalMb = memInfo.totalMem / (1024L * 1024L)
 
         val header = buildString {
-            appendLine("=== Mémo Diagnostics ===")
+            appendLine("=== $assistantName Diagnostics ===")
             appendLine("STT actif : ${snap.sttEngineLabel}")
             appendLine("TTS actif : ${snap.ttsVoiceLabel}")
             appendLine("Init TTS : ${snap.ttsInitMs?.let { "${it}ms" } ?: "—"}")

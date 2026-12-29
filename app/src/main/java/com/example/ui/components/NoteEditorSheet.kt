@@ -23,12 +23,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,8 +63,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextDecoration
 import com.example.data.CustomCategoryEntity
 import com.example.data.MemoNoteEntity
+import com.example.domain.ChecklistHelper
 import com.example.domain.FrenchDateParser
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.PostItPalettes
@@ -80,8 +88,10 @@ fun NoteEditorSheet(
         isPinned: Boolean,
         isPrivate: Boolean,
         reminderAt: Long?,
+        recurrenceRule: String,
     ) -> Unit,
     onRequestDelete: (MemoNoteEntity) -> Unit,
+    onShareNote: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
@@ -95,6 +105,9 @@ fun NoteEditorSheet(
     var isPinned by remember(note?.id) { mutableStateOf(note?.isPinned ?: false) }
     var isPrivate by remember(note?.id) { mutableStateOf(note?.isPrivate ?: false) }
     var reminderAt by remember(note?.id) { mutableStateOf(note?.reminderAt) }
+    var recurrenceRule by remember(note?.id) { mutableStateOf(note?.recurrenceRule ?: "NONE") }
+    var checklistMode by remember(note?.id) { mutableStateOf(ChecklistHelper.hasChecklist(note?.content.orEmpty())) }
+    var newChecklistItem by remember(note?.id) { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -121,6 +134,23 @@ fun NoteEditorSheet(
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onShareNote != null && (title.isNotBlank() || content.isNotBlank())) {
+                        IconButton(
+                            onClick = {
+                                val textToShare = listOf(title.trim(), content.trim())
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString("\n\n")
+                                onShareNote(textToShare)
+                            },
+                            modifier = Modifier.testTag("editor_share_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Partager",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                     if (note != null) {
                         IconButton(
                             onClick = { showDeleteConfirm = true },
@@ -149,16 +179,114 @@ fun NoteEditorSheet(
                     .testTag("editor_title_input"),
             )
 
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                label = { Text("Contenu du mémo") },
-                minLines = 3,
-                maxLines = 8,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("editor_content_input"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Contenu", style = MaterialTheme.typography.labelLarge)
+                FilterChip(
+                    selected = checklistMode,
+                    onClick = {
+                        if (!checklistMode && !ChecklistHelper.hasChecklist(content)) {
+                            content = ChecklistHelper.convertLinesToChecklist(content)
+                        }
+                        checklistMode = !checklistMode
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Liste à cocher") },
+                    modifier = Modifier.testTag("editor_checklist_toggle"),
+                )
+            }
+
+            if (checklistMode) {
+                val items = ChecklistHelper.parseItems(content)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { content = ChecklistHelper.toggleItemAt(content, item.lineIndex) },
+                                    modifier = Modifier.testTag("editor_check_item_${item.lineIndex}"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (item.isChecked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                                        contentDescription = if (item.isChecked) "Décocher" else "Cocher",
+                                        tint = if (item.isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = item.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                    color = if (item.isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { content = ChecklistHelper.removeItemAt(content, item.lineIndex) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Retirer",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newChecklistItem,
+                            onValueChange = { newChecklistItem = it },
+                            placeholder = { Text("Ajouter un élément…") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("editor_checklist_new_input"),
+                        )
+                        Button(
+                            onClick = {
+                                if (newChecklistItem.isNotBlank()) {
+                                    content = ChecklistHelper.addItem(content, newChecklistItem)
+                                    newChecklistItem = ""
+                                }
+                            },
+                            enabled = newChecklistItem.isNotBlank(),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("editor_checklist_add_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Ajouter")
+                        }
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("Contenu du mémo") },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editor_content_input"),
+                )
+            }
 
             Text("Catégorie", style = MaterialTheme.typography.labelLarge)
             FlowRow(
@@ -294,6 +422,29 @@ fun NoteEditorSheet(
                 }
             }
 
+            if (reminderAt != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Repeat,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf("NONE" to "Une fois", "DAILY" to "Chaque jour", "WEEKLY" to "Chaque semaine").forEach { (key, label) ->
+                        FilterChip(
+                            selected = recurrenceRule == key,
+                            onClick = { recurrenceRule = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("editor_recurrence_$key"),
+                        )
+                    }
+                }
+            }
+
             // Pin & Private switches
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -363,6 +514,7 @@ fun NoteEditorSheet(
                         isPinned,
                         isPrivate,
                         reminderAt,
+                        if (reminderAt != null) recurrenceRule else "NONE",
                     )
                     onDismiss()
                 },

@@ -6,6 +6,7 @@ class MemoRepository(
     private val noteDao: MemoNoteDao,
     private val journalDao: JournalDao,
     private val categoryDao: CategoryDao,
+    private val threadDao: ChatThreadDao,
 ) {
     val activeNotes: Flow<List<MemoNoteEntity>> = noteDao.observeActiveNotes()
     val trashedNotes: Flow<List<MemoNoteEntity>> = noteDao.observeTrashedNotes()
@@ -14,6 +15,45 @@ class MemoRepository(
     val journalEntries: Flow<List<JournalEntryEntity>> = journalDao.observeAll()
     val journalCount: Flow<Int> = journalDao.observeCount()
     val categories: Flow<List<CustomCategoryEntity>> = categoryDao.observeAll()
+    val threads: Flow<List<ChatThreadEntity>> = threadDao.observeAll()
+
+    fun journalByThread(threadId: Long): Flow<List<JournalEntryEntity>> =
+        journalDao.observeByThread(threadId)
+
+    suspend fun getJournalByThreadSync(threadId: Long): List<JournalEntryEntity> =
+        journalDao.getByThreadSync(threadId)
+
+    suspend fun ensureDefaultThread(defaultTitle: String = "Discussion principale"): Long {
+        val existing = threadDao.getById(DEFAULT_THREAD_ID)
+        if (existing != null) return existing.id
+        val all = threadDao.getAllSync()
+        if (all.isNotEmpty()) return all.first().id
+        return threadDao.insert(ChatThreadEntity(id = DEFAULT_THREAD_ID, title = defaultTitle))
+    }
+
+    suspend fun createThread(title: String = "Nouvelle discussion"): Long {
+        val now = System.currentTimeMillis()
+        return threadDao.insert(ChatThreadEntity(title = title.trim().ifBlank { "Nouvelle discussion" }, createdAt = now, updatedAt = now))
+    }
+
+    suspend fun renameThread(id: Long, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        threadDao.rename(id, clean, System.currentTimeMillis())
+    }
+
+    suspend fun touchThread(id: Long) {
+        threadDao.touch(id, System.currentTimeMillis())
+    }
+
+    suspend fun deleteThread(id: Long) {
+        journalDao.clearThread(id)
+        threadDao.delete(id)
+    }
+
+    suspend fun clearThread(threadId: Long) {
+        journalDao.clearThread(threadId)
+    }
 
     fun upcomingReminders(now: Long = System.currentTimeMillis()): Flow<List<MemoNoteEntity>> =
         noteDao.observeUpcomingReminders(now)
@@ -119,7 +159,9 @@ class MemoRepository(
         linkedNoteId: Long? = null,
         isPrivate: Boolean = false,
         timestamp: Long = System.currentTimeMillis(),
+        threadId: Long = DEFAULT_THREAD_ID,
     ): Long {
+        threadDao.touch(threadId, timestamp)
         return journalDao.insert(
             JournalEntryEntity(
                 speaker = speaker,
@@ -128,6 +170,7 @@ class MemoRepository(
                 source = source,
                 linkedNoteId = linkedNoteId,
                 isPrivate = isPrivate,
+                threadId = threadId,
             )
         )
     }
@@ -149,6 +192,8 @@ class MemoRepository(
     suspend fun getAllCategoriesSync(): List<CustomCategoryEntity> = categoryDao.getAllSync()
 
     companion object {
+        const val DEFAULT_THREAD_ID = 1L
+
         private val FRENCH_STOPWORDS = setOf(
             "les", "des", "une", "est", "que", "qui", "pour", "dans", "sur", "par",
             "avec", "pas", "plus", "mais", "comme", "moi", "toi", "mon", "ton", "son",

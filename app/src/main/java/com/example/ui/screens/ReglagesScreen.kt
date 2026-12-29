@@ -86,7 +86,10 @@ import com.example.llm.LocalModelSpec
 import com.example.llm.RamAdvice
 import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
+import com.example.data.CompanionMood
+import com.example.domain.FriendCompanionHelper
 import com.example.domain.LearnedFact
+import com.example.ui.components.CompanionProfileSheet
 import com.example.ui.components.DebugDiagnosticsSheet
 import com.example.ui.components.LearnedMemoryCard
 import com.example.ui.components.LocalModelsSection
@@ -167,15 +170,24 @@ fun ReglagesScreen(
     onRemoveLearnedFact: (String) -> Unit,
     onClearLearnedFacts: () -> Unit,
     onAssistantNameChange: (String) -> Unit,
+    onUserDisplayNameChange: (String) -> Unit = {},
+    onCompanionMoodChange: (CompanionMood) -> Unit = {},
+    onTriggerFriendAction: (String) -> Unit = {},
     onPersonalityStyleChange: (String) -> Unit,
     onPsychologyToneChange: (String) -> Unit,
     onCustomPersonalityInstructionsChange: (String) -> Unit,
     onFastAnswerModeChange: (Boolean) -> Unit,
+    onMinimalistLaunchModeChange: (Boolean) -> Unit = {},
+    onDailyRitualEnabledChange: (Boolean) -> Unit = {},
+    onRitualNotificationChange: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
+    onBargeInAutoEnabledChange: (Boolean) -> Unit = {},
+    onBargeInSensitivityChange: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
     var showVoiceLibrary by remember { mutableStateOf(false) }
     var showDebugSheet by remember { mutableStateOf(false) }
+    var showCompanionProfile by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -220,13 +232,71 @@ fun ReglagesScreen(
             )
             Text(
                 text = if (isArabic) {
-                    "يعمل بالكامل دون إنترنت · $activeNoteCount ملاحظة · $journalCount رسالة"
+                    "مع ${settings.assistantName} · دون إنترنت · $activeNoteCount ملاحظة · $journalCount رسالة"
                 } else {
-                    "Tout fonctionne hors ligne · $activeNoteCount fiche(s) · $journalCount échange(s)"
+                    "Avec ${settings.assistantName} · Hors ligne · $activeNoteCount fiche(s) · $journalCount échange(s)"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+
+        // Interactive Companion Profile Banner
+        val rank = remember(settings.totalExchanges, learnedFacts.size, settings.streakDays) {
+            FriendCompanionHelper.computeFriendshipRank(settings.totalExchanges, learnedFacts.size, settings.streakDays)
+        }
+        Surface(
+            onClick = { showCompanionProfile = true },
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_companion_card"),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = settings.assistantName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = settings.assistantName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "${rank.titleAr} · ${settings.companionMood.statusAr}"
+                        } else {
+                            "${rank.titleFr} · ${settings.companionMood.statusFr}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Text(
+                    text = if (isArabic) "تعديل" else "Modifier",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
 
         // 0. Langue / اللغة
@@ -315,6 +385,33 @@ fun ReglagesScreen(
                     )
                 }
             }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "الوضع البسيط عند التشغيل" else "Mode minimaliste au lancement",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "يفتح شاشة هادئة وسريعة جداً مع زر صوتي مباشر."
+                        } else {
+                            "Ouvre un écran épuré ultra-rapide centré sur la voix."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.minimalistLaunchMode,
+                    onCheckedChange = onMinimalistLaunchModeChange,
+                    modifier = Modifier.testTag("toggle_minimalist_launch"),
+                )
+            }
         }
 
         // 1b. Personnalité & Psychologie
@@ -336,6 +433,7 @@ fun ReglagesScreen(
         LearnedMemoryCard(
             assistantName = settings.assistantName,
             facts = learnedFacts,
+            isArabic = isArabic,
             onAddFact = onAddLearnedFact,
             onRemoveFact = onRemoveLearnedFact,
             onClearAll = onClearLearnedFacts,
@@ -476,6 +574,49 @@ fun ReglagesScreen(
                     OutlinedButton(onClick = onOpenTtsSettings, modifier = Modifier.weight(1f)) {
                         Text(if (isArabic) "أصوات أندرويد" else "Système TTS")
                     }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (isArabic) "المقاطعة التلقائية بالصوت" else "Coupure auto quand je parle",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "يقطع الصوت تلقائياً عندما تبدأ بالكلام في الوضع التفاعلي."
+                            } else {
+                                "Interrompt la lecture dès que tu parles en mode interactif."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.bargeInAutoEnabled,
+                        onCheckedChange = onBargeInAutoEnabledChange,
+                        modifier = Modifier.testTag("toggle_barge_in_auto"),
+                    )
+                }
+                if (settings.bargeInAutoEnabled) {
+                    Text(
+                        text = if (isArabic) {
+                            "حساسية التقاط الصوت : ${(settings.bargeInSensitivity * 100).toInt()}%"
+                        } else {
+                            "Sensibilité détection voix : ${(settings.bargeInSensitivity * 100).toInt()}%"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Slider(
+                        value = settings.bargeInSensitivity,
+                        onValueChange = onBargeInSensitivityChange,
+                        valueRange = 0.25f..0.95f,
+                        steps = 6,
+                    )
                 }
             }
         }
@@ -671,6 +812,82 @@ fun ReglagesScreen(
                     Text("Changer l’heure du récapitulatif")
                 }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "طقس المزاج اليومي" else "Rituel quotidien & humeur",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "يعرض بطاقة لطيفة للسؤال عن مزاجك كل يوم."
+                        } else {
+                            "Affiche un petit check-in d’humeur matin ou soir sur l’accueil."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.dailyRitualEnabled,
+                    onCheckedChange = onDailyRitualEnabledChange,
+                    modifier = Modifier.testTag("toggle_daily_ritual"),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "إشعار الطقس اليومي" else "Notification du rituel",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.FRANCE,
+                            if (isArabic) "تذكير يومي الساعة %dh%02d" else "Petit coucou quotidien à %dh%02d",
+                            settings.ritualHour,
+                            settings.ritualMinute,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.ritualNotificationEnabled,
+                    onCheckedChange = {
+                        onRitualNotificationChange(it, settings.ritualHour, settings.ritualMinute)
+                    },
+                    modifier = Modifier.testTag("toggle_ritual_notification"),
+                )
+            }
+
+            if (settings.ritualNotificationEnabled) {
+                OutlinedButton(
+                    onClick = {
+                        TimePickerDialog(
+                            context,
+                            { _, hour, minute -> onRitualNotificationChange(true, hour, minute) },
+                            settings.ritualHour,
+                            settings.ritualMinute,
+                            true,
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isArabic) "تغيير وقت إشعار الطقس" else "Changer l’heure du rituel")
+                }
+            }
         }
 
         // 5. Sauvegardes JSON + Markdown
@@ -810,11 +1027,30 @@ fun ReglagesScreen(
         )
     }
 
+    if (showCompanionProfile) {
+        CompanionProfileSheet(
+            assistantName = settings.assistantName,
+            userDisplayName = settings.userDisplayName,
+            companionMood = settings.companionMood,
+            totalExchanges = settings.totalExchanges,
+            streakDays = settings.streakDays,
+            learnedFactsCount = learnedFacts.size,
+            isArabic = isArabic,
+            onDismiss = { showCompanionProfile = false },
+            onRenameAssistant = onAssistantNameChange,
+            onUserDisplayNameChange = onUserDisplayNameChange,
+            onMoodSelected = onCompanionMoodChange,
+            onTriggerFriendAction = onTriggerFriendAction,
+            onOpenVoiceLibrary = { showVoiceLibrary = true },
+        )
+    }
+
     if (showDebugSheet) {
         DebugDiagnosticsSheet(
             voiceState = voiceState,
             llmState = llmState,
             isArabic = isArabic,
+            assistantName = settings.assistantName,
             onDismiss = { showDebugSheet = false },
             onTestTts = onTestTts,
             onTestStt = {

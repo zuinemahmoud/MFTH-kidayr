@@ -76,6 +76,7 @@ data class VoiceUiState(
     val availableVoices: List<TtsVoiceItem> = emptyList(),
     val sttPacks: List<SttPackInfo> = defaultSttPacks(),
     val statusMessage: String? = null,
+    val autoBargeInActive: Boolean = false,
 )
 
 private fun defaultSttPacks(): List<SttPackInfo> = listOf(
@@ -105,7 +106,13 @@ class VoiceManager(
     private var lastListenStartMs: Long = 0L
     private var retriedNativeFallback: Boolean = false
 
+    private val bargeInMonitor = AutoBargeInMonitor(appContext)
+    @Volatile private var bargeInAutoEnabled: Boolean = true
+    @Volatile private var bargeInSensitivity: Float = 0.65f
+    @Volatile private var allowActiveBargeIn: Boolean = false
+
     var onSpeakingFinished: (() -> Unit)? = null
+    var onBargeInDetected: (() -> Unit)? = null
 
     private val _uiState = MutableStateFlow(VoiceUiState())
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
@@ -181,6 +188,36 @@ class VoiceManager(
         if (!enabled && _uiState.value.isSpeaking) {
             stopSpeaking()
         }
+    }
+
+    fun updateBargeInSettings(enabled: Boolean, sensitivity: Float, allowActive: Boolean) {
+        bargeInAutoEnabled = enabled
+        bargeInSensitivity = sensitivity.coerceIn(0.2f, 1.0f)
+        allowActiveBargeIn = allowActive
+        if (!enabled || !allowActive) {
+            stopBargeInMonitor()
+        }
+    }
+
+    private fun startBargeInIfAllowed() {
+        if (!bargeInAutoEnabled || !allowActiveBargeIn || isReleased) return
+        if (bargeInMonitor.isRunning()) return
+        bargeInMonitor.start(bargeInSensitivity) {
+            runOnMain {
+                if (isReleased || !_uiState.value.isSpeaking) return@runOnMain
+                AppDiagnostics.log("STT", "Interruption vocale auto détectée")
+                _uiState.update { it.copy(autoBargeInActive = false) }
+                onBargeInDetected?.invoke()
+            }
+        }
+        _uiState.update { it.copy(autoBargeInActive = bargeInMonitor.isRunning()) }
+    }
+
+    private fun stopBargeInMonitor() {
+        if (bargeInMonitor.isRunning()) {
+            bargeInMonitor.stop()
+        }
+        _uiState.update { it.copy(autoBargeInActive = false) }
     }
 
     fun checkAllSttPacks() {
@@ -511,11 +548,13 @@ class VoiceManager(
                     override fun onStart(utteranceId: String?) {
                         activeUtterances.incrementAndGet()
                         _uiState.update { it.copy(isSpeaking = true) }
+                        startBargeInIfAllowed()
                     }
 
                     override fun onDone(utteranceId: String?) {
                         val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
                         if (rem == 0) {
+                            stopBargeInMonitor()
                             _uiState.update { it.copy(isSpeaking = false) }
                             onSpeakingFinished?.invoke()
                         }
@@ -525,6 +564,7 @@ class VoiceManager(
                     override fun onError(utteranceId: String?) {
                         val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
                         if (rem == 0) {
+                            stopBargeInMonitor()
                             _uiState.update { it.copy(isSpeaking = false) }
                         }
                         AppDiagnostics.log("TTS", "Erreur lecture TTS", DiagLevel.ERROR)
@@ -533,6 +573,7 @@ class VoiceManager(
                     override fun onError(utteranceId: String?, errorCode: Int) {
                         val rem = activeUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
                         if (rem == 0) {
+                            stopBargeInMonitor()
                             _uiState.update { it.copy(isSpeaking = false) }
                         }
                         AppDiagnostics.log("TTS", "Erreur lecture TTS (code $errorCode)", DiagLevel.ERROR)
@@ -784,8 +825,8 @@ class VoiceManager(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (bargeInAutoEnabled) 850L else 1100L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (bargeInAutoEnabled) 650L else 850L)
                     if (useOnDevice) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
@@ -860,6 +901,7 @@ class VoiceManager(
     }
 
     fun stopSpeaking() {
+        stopBargeInMonitor()
         activeUtterances.set(0)
         runCatching { textToSpeech?.stop() }
         _uiState.update { it.copy(isSpeaking = false) }
@@ -871,6 +913,7 @@ class VoiceManager(
 
     fun release() {
         isReleased = true
+        stopBargeInMonitor()
         stopListening()
         stopSpeaking()
         runCatching { textToSpeech?.shutdown() }

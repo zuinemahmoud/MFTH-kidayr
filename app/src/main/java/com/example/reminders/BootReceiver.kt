@@ -27,15 +27,25 @@ class BootReceiver : BroadcastReceiver() {
                         title = note.title,
                         content = note.content,
                         triggerAtMillis = trigger,
+                        recurrenceRule = note.recurrenceRule,
                     )
                 }
                 val prefs = app.container.preferences.settingsFlow.first()
+                ReminderScheduler.ensureNotificationChannel(context, prefs.assistantName)
                 if (prefs.eveningSummaryEnabled) {
                     ReminderScheduler.scheduleEveningSummary(
                         context,
                         true,
                         prefs.eveningSummaryHour,
                         prefs.eveningSummaryMinute,
+                    )
+                }
+                if (prefs.ritualNotificationEnabled) {
+                    ReminderScheduler.scheduleDailyRitual(
+                        context,
+                        true,
+                        prefs.ritualHour,
+                        prefs.ritualMinute,
                     )
                 }
             } finally {

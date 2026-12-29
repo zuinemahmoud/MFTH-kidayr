@@ -34,7 +34,11 @@ class BackupManager(
     private val context: Context,
     private val repository: MemoRepository,
 ) {
-    suspend fun exportToFolder(folderUri: Uri, includeDatedSnapshot: Boolean = false): ExportResult =
+    suspend fun exportToFolder(
+        folderUri: Uri,
+        includeDatedSnapshot: Boolean = false,
+        assistantName: String = "Mémo",
+    ): ExportResult =
         withContext(Dispatchers.IO) {
             try {
                 val tree = DocumentFile.fromTreeUri(context, folderUri)
@@ -48,9 +52,10 @@ class BackupManager(
                 val journal = repository.getAllJournalSync()
                 val categories = repository.getAllCategoriesSync()
                 val now = System.currentTimeMillis()
+                val cleanName = assistantName.trim().ifBlank { "Mémo" }
 
-                val jsonPayload = buildJson(notes, journal, categories, now)
-                val markdownPayload = buildMarkdown(notes, journal, now)
+                val jsonPayload = buildJson(notes, journal, categories, now, cleanName)
+                val markdownPayload = buildMarkdown(notes, journal, now, cleanName)
 
                 writeTextFile(tree, "memo-sauvegarde.json", "application/json", jsonPayload)
                 writeTextFile(tree, "memo-fiches.md", "text/markdown", markdownPayload)
@@ -177,9 +182,10 @@ class BackupManager(
         journal: List<JournalEntryEntity>,
         categories: List<CustomCategoryEntity>,
         exportedAt: Long,
+        assistantName: String,
     ): String {
         val root = JSONObject()
-        root.put("app", "Mémo")
+        root.put("app", assistantName)
         root.put("formatVersion", 1)
         root.put("exportedAt", exportedAt)
         root.put("exportedAtReadable", FrenchDateParser.formatShortDate(exportedAt))
@@ -237,9 +243,10 @@ class BackupManager(
         notes: List<MemoNoteEntity>,
         journal: List<JournalEntryEntity>,
         exportedAt: Long,
+        assistantName: String,
     ): String {
         val sb = StringBuilder()
-        sb.appendLine("# Mémo — Sauvegarde")
+        sb.appendLine("# $assistantName — Sauvegarde")
         sb.appendLine()
         sb.appendLine("_Exporté le ${FrenchDateParser.formatShortDate(exportedAt)}_")
         sb.appendLine()
@@ -292,7 +299,7 @@ class BackupManager(
         sb.appendLine("## Journal (${journal.size} échanges)")
         sb.appendLine()
         for (entry in journal.takeLast(200)) {
-            val who = if (entry.speaker == "USER") "Moi" else "Mémo (${entry.source})"
+            val who = if (entry.speaker == "USER") "Moi" else "$assistantName (${entry.source})"
             sb.appendLine("- **${FrenchDateParser.formatShortDate(entry.timestamp)} — $who :** ${entry.text}")
         }
 

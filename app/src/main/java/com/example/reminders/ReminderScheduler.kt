@@ -16,19 +16,24 @@ object ReminderScheduler {
     const val EXTRA_TITLE = "title"
     const val EXTRA_CONTENT = "content"
     const val EXTRA_IS_EVENING_SUMMARY = "is_evening_summary"
+    const val EXTRA_IS_DAILY_RITUAL = "is_daily_ritual"
+    const val EXTRA_RECURRENCE_RULE = "recurrence_rule"
 
     private const val EVENING_SUMMARY_REQUEST_CODE = 900_001
+    private const val DAILY_RITUAL_REQUEST_CODE = 900_002
 
-    fun ensureNotificationChannel(context: Context) {
+    fun ensureNotificationChannel(context: Context, assistantName: String = "Mémo") {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val cleanName = assistantName.trim().ifBlank { "Mémo" }
+        val channelName = "Rappels $cleanName"
         val existing = manager.getNotificationChannel(CHANNEL_ID)
-        if (existing != null) return
+        if (existing != null && existing.name == channelName) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Rappels Mémo",
+            channelName,
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Notifications de tes rappels locaux et du récapitulatif du soir."
+            description = "Notifications de tes rappels locaux et du récapitulatif du soir avec $cleanName."
             enableVibration(true)
         }
         manager.createNotificationChannel(channel)
@@ -60,6 +65,7 @@ object ReminderScheduler {
         title: String,
         content: String,
         triggerAtMillis: Long,
+        recurrenceRule: String = "NONE",
     ): Boolean {
         if (triggerAtMillis <= System.currentTimeMillis()) return false
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
@@ -68,6 +74,8 @@ object ReminderScheduler {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_CONTENT, content)
             putExtra(EXTRA_IS_EVENING_SUMMARY, false)
+            putExtra(EXTRA_IS_DAILY_RITUAL, false)
+            putExtra(EXTRA_RECURRENCE_RULE, recurrenceRule)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -132,5 +140,44 @@ object ReminderScheduler {
         }
 
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+    }
+
+    fun scheduleDailyRitual(context: Context, enabled: Boolean, hour: Int, minute: Int) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            putExtra(EXTRA_IS_DAILY_RITUAL, true)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            DAILY_RITUAL_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (!enabled) {
+            alarmManager.cancel(pi)
+            return
+        }
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+            set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+    }
+
+    fun nextRecurrenceMillis(currentTrigger: Long, recurrenceRule: String): Long? {
+        val rule = recurrenceRule.uppercase()
+        if (rule != "DAILY" && rule != "WEEKLY") return null
+        val cal = Calendar.getInstance().apply { timeInMillis = currentTrigger }
+        val now = System.currentTimeMillis()
+        val daysStep = if (rule == "WEEKLY") 7 else 1
+        do {
+            cal.add(Calendar.DAY_OF_YEAR, daysStep)
+        } while (cal.timeInMillis <= now)
+        return cal.timeInMillis
     }
 }

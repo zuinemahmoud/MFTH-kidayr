@@ -61,7 +61,12 @@ class LearnedMemoryStore(private val context: Context) {
                 }
                 array.put(obj)
             }
-            memoryFile.writeText(array.toString())
+            val tmpFile = File(context.filesDir, "learned_memory.json.tmp")
+            tmpFile.writeText(array.toString())
+            if (!tmpFile.renameTo(memoryFile)) {
+                memoryFile.writeText(array.toString())
+                tmpFile.delete()
+            }
         } catch (_: Exception) {}
     }
 
@@ -91,6 +96,15 @@ class LearnedMemoryStore(private val context: Context) {
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         _facts.value = emptyList()
         saveToDisk(emptyList())
+    }
+
+    fun findUserName(): String? {
+        val identityFact = _facts.value.lastOrNull { it.category == "Identité" }?.fact ?: return null
+        val frMatch = Regex("""s’appelle\s+([\p{L}\-]+)""").find(identityFact)
+            ?: Regex("""s'appelle\s+([\p{L}\-]+)""").find(identityFact)
+        if (frMatch != null) return frMatch.groupValues[1]
+        val arMatch = Regex("""اسم المستخدم هو\s+([\p{L}\-]+)""").find(identityFact)
+        return arMatch?.groupValues?.get(1)
     }
 
     fun buildSummaryPrompt(): String {

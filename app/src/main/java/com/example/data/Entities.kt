@@ -19,6 +19,7 @@ data class MemoNoteEntity(
     val isDeleted: Boolean = false,
     val deletedAt: Long? = null,
     val colorKey: String = "yellow",
+    val recurrenceRule: String = "NONE", // "NONE", "DAILY", "WEEKLY"
 ) {
     fun tagList(): List<String> =
         tags.split(",")
@@ -35,6 +36,14 @@ data class MemoNoteFtsEntity(
     val tags: String,
 )
 
+@Entity(tableName = "chat_threads")
+data class ChatThreadEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
 @Entity(tableName = "journal")
 data class JournalEntryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -44,6 +53,7 @@ data class JournalEntryEntity(
     val source: String = "Local",
     val linkedNoteId: Long? = null,
     val isPrivate: Boolean = false,
+    val threadId: Long = 1L,
 )
 
 @Entity(tableName = "categories")

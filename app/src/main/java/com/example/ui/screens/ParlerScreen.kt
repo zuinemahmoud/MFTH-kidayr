@@ -45,10 +45,12 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,12 +81,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.ChatThreadEntity
+import com.example.data.CompanionMood
 import com.example.data.JournalEntryEntity
+import com.example.domain.FriendCompanionHelper
 import com.example.domain.PendingAction
 import com.example.domain.SaveProposal
 import com.example.llm.LlmEngineState
+import com.example.ui.components.CompanionProfileSheet
+import com.example.ui.components.DailyMoodOption
+import com.example.ui.components.DailyMoodRitualCard
 import com.example.ui.components.DebugDiagnosticsSheet
 import com.example.ui.components.InteractiveVoiceOverlay
+import com.example.ui.components.ThreadsSheet
 import com.example.ui.components.VoiceLibrarySheet
 import com.example.voice.TtsVoiceItem
 import com.example.voice.VoiceUiState
@@ -104,9 +113,17 @@ fun ParlerScreen(
     handsFreeEnabled: Boolean,
     interactiveVoiceOpen: Boolean,
     assistantName: String = "Mémo",
+    userDisplayName: String = "",
+    companionMood: CompanionMood = CompanionMood.WARM,
+    totalExchanges: Int = 0,
+    streakDays: Int = 0,
+    learnedFactsCount: Int = 0,
     personalityStyle: String = "Chaleureux & concis",
     fastAnswerMode: Boolean = true,
     isArabic: Boolean = false,
+    onRenameAssistant: (String) -> Unit = {},
+    onUserDisplayNameChange: (String) -> Unit = {},
+    onMoodSelected: (CompanionMood) -> Unit = {},
     onSetInteractiveVoiceOpen: (Boolean) -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
@@ -129,6 +146,21 @@ fun ParlerScreen(
     onOpenVoiceSettings: () -> Unit,
     onClearVoiceError: () -> Unit,
     onClearJournal: () -> Unit,
+    threads: List<ChatThreadEntity> = emptyList(),
+    activeThreadId: Long = 1L,
+    onSelectThread: (Long) -> Unit = {},
+    onCreateThread: () -> Unit = {},
+    onRenameThread: (Long, String) -> Unit = { _, _ -> },
+    onDeleteThread: (Long) -> Unit = {},
+    minimalistLaunchMode: Boolean = false,
+    dailyRitualEnabled: Boolean = true,
+    lastUserMood: String = "",
+    lastMoodDate: String = "",
+    moodHistoryCsv: String = "",
+    bargeInAutoEnabled: Boolean = true,
+    onToggleAutoBargeIn: (Boolean) -> Unit = {},
+    onSelectDailyMood: (DailyMoodOption) -> Unit = {},
+    onShareText: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
@@ -136,8 +168,19 @@ fun ParlerScreen(
     var draft by remember { mutableStateOf("") }
     var showVoiceLibrary by remember { mutableStateOf(false) }
     var showDebugSheet by remember { mutableStateOf(false) }
+    var showCompanionProfile by remember { mutableStateOf(false) }
+    var showThreadsSheet by remember { mutableStateOf(false) }
     var pendingInteractiveStart by remember { mutableStateOf(false) }
+    val todayKey = remember {
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+    }
     val listState = rememberLazyListState()
+    val companionInitial = remember(assistantName) {
+        assistantName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M"
+    }
+    val friendshipRank = remember(totalExchanges, learnedFactsCount, streakDays) {
+        FriendCompanionHelper.computeFriendshipRank(totalExchanges, learnedFactsCount, streakDays)
+    }
 
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -199,62 +242,88 @@ fun ParlerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // New chat / clear quick icon
-                IconButton(
-                    onClick = onClearJournal,
-                    enabled = journalEntries.isNotEmpty(),
-                    modifier = Modifier.testTag("new_chat_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddCircleOutline,
-                        contentDescription = if (isArabic) "محادثة جديدة" else "Nouvelle conversation",
-                        tint = if (journalEntries.isNotEmpty()) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                        },
-                    )
-                }
-
-                // Center Assistant & Voice Pill (opens Voice Library)
-                Surface(
-                    onClick = { showVoiceLibrary = true },
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.testTag("header_voice_pill"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Threads list + quick new chat
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showThreadsSheet = true },
+                        modifier = Modifier.testTag("open_threads_button"),
                     ) {
-                        Text(
-                            text = assistantName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        val modeSubtitle = when (llmState) {
-                            is LlmEngineState.Ready -> llmState.modelName
-                            is LlmEngineState.Loading -> if (isArabic) "تحميل…" else "Chargement…"
-                            else -> if (isArabic) {
-                                if (fastAnswerMode) "سريع" else "صوتي"
-                            } else {
-                                if (fastAnswerMode) "Express" else "Vocal"
-                            }
-                        }
-                        Text(
-                            text = modeSubtitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                         Icon(
-                            imageVector = Icons.Filled.KeyboardArrowDown,
-                            contentDescription = if (isArabic) "مكتبة الأصوات" else "Bibliothèque des voix",
-                            modifier = Modifier.size(16.dp),
+                            imageVector = Icons.Filled.Forum,
+                            contentDescription = if (isArabic) "المحادثات" else "Discussions",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    IconButton(
+                        onClick = onCreateThread,
+                        modifier = Modifier.testTag("new_chat_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddCircleOutline,
+                            contentDescription = if (isArabic) "محادثة جديدة" else "Nouvelle discussion",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+
+                // Center Interactive Companion Pill (opens CompanionProfileSheet to rename, mood, friend stats)
+                Surface(
+                    onClick = { showCompanionProfile = true },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.testTag("header_companion_pill"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = companionInitial,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = assistantName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = if (isArabic) "ملف الصديق وتغيير الاسم" else "Profil compagnon et renommer",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val modeSubtitle = when (llmState) {
+                                is LlmEngineState.Ready -> llmState.modelName
+                                is LlmEngineState.Loading -> if (isArabic) "تحميل…" else "Chargement…"
+                                else -> if (isArabic) companionMood.statusAr else companionMood.statusFr
+                            }
+                            Text(
+                                text = modeSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
@@ -334,98 +403,178 @@ fun ParlerScreen(
                                     onShowFeedback(if (isArabic) "تم النسخ." else "Réponse copiée.")
                                 },
                                 onSaveNote = { onSaveMessageAsNote(reply) },
+                                onShare = { onShareText(reply) },
                             )
                         }
                     }
                 } else if (journalEntries.isEmpty() && streamingReply == null) {
-                    // ChatGPT-inspired airy welcome screen
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(62.dp),
+                    if (minimalistLaunchMode) {
+                        // Ultra-fast minimalist launch view: pure greeting + giant voice orb
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = if (isArabic) "مرحباً، كيف أساعدك اليوم؟" else "Comment puis-je t’aider ?",
-                            style = MaterialTheme.typography.headlineMedium,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "$personalityStyle • ${voiceState.activeSttModeLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(22.dp))
-
-                        val suggestions = if (isArabic) {
-                            listOf(
-                                "افتح الكاميرا",
-                                "ابحث في جوجل عن طقس الغد",
-                                "سجل شراء الخبز",
-                                "كم الساعة؟",
-                            )
-                        } else {
-                            listOf(
-                                "Ouvre l'appareil photo",
-                                "Cherche sur le web le train pour Paris",
-                                "Note ça : acheter du pain",
-                                "Rappelle-moi demain à 10h",
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            maxItemsInEachRow = 2,
-                        ) {
-                            suggestions.forEach { sample ->
-                                Surface(
-                                    onClick = { onSendText(sample) },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier
-                                        .widthIn(min = 140.dp, max = 240.dp)
-                                        .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant,
-                                            shape = RoundedCornerShape(16.dp),
-                                        ),
-                                ) {
-                                    Text(
-                                        text = sample,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            Surface(
+                                onClick = {
+                                    launchWithMicPermission(interactiveMode = true) {
+                                        onSetInteractiveVoiceOpen(true)
+                                        onToggleHandsFree(true)
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .size(124.dp)
+                                    .testTag("minimalist_voice_orb"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.GraphicEq,
+                                        contentDescription = if (isArabic) "تحدث الآن" else "Parler maintenant",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(54.dp),
                                     )
                                 }
                             }
+                            Spacer(modifier = Modifier.height(22.dp))
+                            val hiName = userDisplayName.trim().takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                            Text(
+                                text = if (isArabic) "أهلاً$hiName · $assistantName" else "Salut$hiName · $assistantName",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isArabic) "المس الدائرة وتحدث فوراً" else "Touche l’orbe pour parler instantanément",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
                         }
-
-                        Spacer(modifier = Modifier.height(18.dp))
-                        OutlinedButton(
-                            onClick = { showVoiceLibrary = true },
-                            modifier = Modifier.testTag("empty_voice_library_button"),
+                    } else {
+                        // ChatGPT-inspired airy welcome screen + Daily Mood Ritual
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (isArabic) "مكتبة الأصوات واللغات" else "Bibliothèque des voix")
+                            Surface(
+                                onClick = { showCompanionProfile = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .testTag("welcome_companion_avatar"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = companionInitial,
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            val welcomeTitle = if (isArabic) {
+                                val hiName = userDisplayName.trim().takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                                "مرحباً$hiName، أنا $assistantName"
+                            } else {
+                                val hiName = userDisplayName.trim().takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                                "Salut$hiName, je suis $assistantName"
+                            }
+                            Text(
+                                text = welcomeTitle,
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (isArabic) {
+                                    "${friendshipRank.titleAr} · ${companionMood.statusAr}"
+                                } else {
+                                    "${friendshipRank.titleFr} · ${companionMood.statusFr}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+
+                            if (dailyRitualEnabled && lastMoodDate != todayKey) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                DailyMoodRitualCard(
+                                    assistantName = assistantName,
+                                    userName = userDisplayName,
+                                    lastMoodKey = lastUserMood,
+                                    moodHistoryCsv = moodHistoryCsv,
+                                    isArabic = isArabic,
+                                    onSelectMood = onSelectDailyMood,
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            val suggestions = if (isArabic) {
+                                listOf(
+                                    "مؤقت 5 دقائق",
+                                    "أضف حليب إلى قائمة التسوق",
+                                    "حفزني بكلمة حلوة",
+                                    "احكي لي نكتة",
+                                    "افتح الكاميرا",
+                                    "منبه الساعة 7:30",
+                                )
+                            } else {
+                                listOf(
+                                    "Minuteur 5 minutes",
+                                    "Ajoute lait à ma liste de courses",
+                                    "Motive-moi",
+                                    "Raconte-moi une blague",
+                                    "Ouvre l'appareil photo",
+                                    "Alarme à 7h30",
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                maxItemsInEachRow = 2,
+                            ) {
+                                suggestions.forEach { sample ->
+                                    Surface(
+                                        onClick = { onSendText(sample) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .widthIn(min = 140.dp, max = 240.dp)
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant,
+                                                shape = RoundedCornerShape(16.dp),
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = sample,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = { showVoiceLibrary = true },
+                                modifier = Modifier.testTag("empty_voice_library_button"),
+                            ) {
+                                Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (isArabic) "مكتبة الأصوات واللغات" else "Bibliothèque des voix")
+                            }
                         }
                     }
                 } else {
@@ -451,6 +600,7 @@ fun ParlerScreen(
                                         onShowFeedback(if (isArabic) "تم النسخ." else "Réponse copiée.")
                                     },
                                     onSaveNote = { onSaveMessageAsNote(entry.text) },
+                                    onShare = { onShareText(entry.text) },
                                 )
                             }
                         }
@@ -465,6 +615,7 @@ fun ParlerScreen(
                                     onReplay = null,
                                     onCopy = null,
                                     onSaveNote = null,
+                                    onShare = null,
                                 )
                             }
                         }
@@ -489,10 +640,16 @@ fun ParlerScreen(
                         ) {
                             Text(
                                 text = when (action) {
-                                    is PendingAction.ConfirmReminder ->
+                                    is PendingAction.ConfirmReminder -> if (isArabic) {
+                                        "تأكيد التذكير « ${action.title} » في ${action.formattedDateFr}؟"
+                                    } else {
                                         "Confirmer le rappel « ${action.title} » pour ${action.formattedDateFr} ?"
-                                    is PendingAction.ConfirmDelete ->
+                                    }
+                                    is PendingAction.ConfirmDelete -> if (isArabic) {
+                                        "نقل « ${action.noteTitle} » إلى سلة المهملات؟"
+                                    } else {
                                         "Déplacer « ${action.noteTitle} » dans la corbeille ?"
+                                    }
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                             )
@@ -546,12 +703,18 @@ fun ParlerScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Tu veux que je le garde ? (${prop.reasonFr})",
+                                text = if (isArabic) {
+                                    "هل تريد أن أحفظ هذا؟ (${prop.reasonFr})"
+                                } else {
+                                    "Tu veux que je le garde ? (${prop.reasonFr})"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
                                 text = "« ${prop.title} » · ${prop.category}" +
-                                    (prop.formattedReminderFr?.let { " · Rappel : $it" } ?: ""),
+                                    (prop.formattedReminderFr?.let {
+                                        if (isArabic) " · تذكير: $it" else " · Rappel : $it"
+                                    } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -769,8 +932,10 @@ fun ParlerScreen(
                 streamingReply = streamingReply,
                 lastReply = lastMemoReply,
                 handsFreeEnabled = handsFreeEnabled,
+                bargeInAutoEnabled = bargeInAutoEnabled,
                 isArabic = isArabic,
                 onToggleHandsFree = onToggleHandsFree,
+                onToggleAutoBargeIn = onToggleAutoBargeIn,
                 onTapOrb = {
                     when {
                         isGenerating -> onInterruptSpeakingAndListen()
@@ -803,11 +968,44 @@ fun ParlerScreen(
         )
     }
 
+    if (showCompanionProfile) {
+        CompanionProfileSheet(
+            assistantName = assistantName,
+            userDisplayName = userDisplayName,
+            companionMood = companionMood,
+            totalExchanges = totalExchanges,
+            streakDays = streakDays,
+            learnedFactsCount = learnedFactsCount,
+            isArabic = isArabic,
+            onDismiss = { showCompanionProfile = false },
+            onRenameAssistant = onRenameAssistant,
+            onUserDisplayNameChange = onUserDisplayNameChange,
+            onMoodSelected = onMoodSelected,
+            onTriggerFriendAction = onSendText,
+            onOpenVoiceLibrary = { showVoiceLibrary = true },
+        )
+    }
+
+    if (showThreadsSheet) {
+        ThreadsSheet(
+            threads = threads,
+            activeThreadId = activeThreadId,
+            assistantName = assistantName,
+            isArabic = isArabic,
+            onDismiss = { showThreadsSheet = false },
+            onSelectThread = onSelectThread,
+            onCreateThread = onCreateThread,
+            onRenameThread = onRenameThread,
+            onDeleteThread = onDeleteThread,
+        )
+    }
+
     if (showDebugSheet) {
         DebugDiagnosticsSheet(
             voiceState = voiceState,
             llmState = llmState,
             isArabic = isArabic,
+            assistantName = assistantName,
             onDismiss = { showDebugSheet = false },
             onTestTts = {
                 val sample = if (isArabic) {
@@ -859,6 +1057,7 @@ private fun AssistantEditorialMessage(
     onReplay: (() -> Unit)?,
     onCopy: (() -> Unit)?,
     onSaveNote: (() -> Unit)?,
+    onShare: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -936,6 +1135,16 @@ private fun AssistantEditorialMessage(
                             Icon(
                                 imageVector = Icons.Filled.BookmarkAdd,
                                 contentDescription = if (isArabic) "حفظ كملاحظة" else "Garder en fiche",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (onShare != null) {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = if (isArabic) "مشاركة" else "Partager",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )

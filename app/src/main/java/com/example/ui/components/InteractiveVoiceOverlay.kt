@@ -70,8 +70,10 @@ fun InteractiveVoiceOverlay(
     streamingReply: String?,
     lastReply: String?,
     handsFreeEnabled: Boolean,
+    bargeInAutoEnabled: Boolean = true,
     isArabic: Boolean,
     onToggleHandsFree: (Boolean) -> Unit,
+    onToggleAutoBargeIn: (Boolean) -> Unit = {},
     onTapOrb: () -> Unit,
     onOpenVoiceLibrary: () -> Unit,
     onClose: () -> Unit,
@@ -269,7 +271,35 @@ fun InteractiveVoiceOverlay(
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                FilterChip(
+                    selected = bargeInAutoEnabled,
+                    onClick = { onToggleAutoBargeIn(!bargeInAutoEnabled) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            if (isArabic) {
+                                if (bargeInAutoEnabled) "مقاطعة تلقائية مفعّلة" else "مقاطعة باللمس فقط"
+                            } else {
+                                if (bargeInAutoEnabled) {
+                                    if (voiceState.autoBargeInActive) "Détection voix active…" else "Coupure auto"
+                                } else {
+                                    "Coupure manuelle"
+                                }
+                            }
+                        )
+                    },
+                    modifier = Modifier.testTag("interactive_auto_barge_in_chip"),
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 val caption = when {
                     voiceState.partialTranscript.isNotBlank() -> "« ${voiceState.partialTranscript} »"

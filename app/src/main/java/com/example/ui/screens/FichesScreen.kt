@@ -83,6 +83,7 @@ fun FichesScreen(
     semanticSearchEnabled: Boolean,
     selectedCategory: String?,
     isArabic: Boolean = false,
+    assistantName: String = "Mémo",
     onSearchQueryChange: (String) -> Unit,
     onSemanticSearchChange: (Boolean) -> Unit,
     onSelectCategory: (String?) -> Unit,
@@ -96,6 +97,7 @@ fun FichesScreen(
         isPinned: Boolean,
         isPrivate: Boolean,
         reminderAt: Long?,
+        recurrenceRule: String,
     ) -> Unit,
     onMoveToTrash: (MemoNoteEntity) -> Unit,
     onRestoreFromTrash: (MemoNoteEntity) -> Unit,
@@ -107,6 +109,9 @@ fun FichesScreen(
     onRequestAudit: () -> Unit,
     onApplySuggestedCategory: (MemoNoteEntity, String) -> Unit,
     onAskAiSummary: () -> Unit,
+    onToggleChecklistItem: (MemoNoteEntity, Int) -> Unit = { _, _ -> },
+    onShareNote: (MemoNoteEntity) -> Unit = {},
+    onShareText: (String) -> Unit = {},
 ) {
     var editingNote by remember { mutableStateOf<MemoNoteEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -340,20 +345,32 @@ fun FichesScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = if (searchQuery.isNotBlank()) "Aucune fiche trouvée" else "Aucune fiche pour le moment",
+                        text = if (isArabic) {
+                            if (searchQuery.isNotBlank()) "لم يُعثر على ملاحظات" else "لا توجد ملاحظات بعد"
+                        } else {
+                            if (searchQuery.isNotBlank()) "Aucune fiche trouvée" else "Aucune fiche pour le moment"
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (searchQuery.isNotBlank()) {
-                            if (semanticSearchEnabled) {
-                                "Aucune fiche proche trouvée par le sens. Essaie un autre terme."
+                        text = if (isArabic) {
+                            if (searchQuery.isNotBlank()) {
+                                "جرّب كلمة بحث أخرى أو فعّل البحث بالمعنى."
                             } else {
-                                "Je n’ai rien noté là-dessus. Essaie un autre mot-clé ou la recherche par le sens."
+                                "قل « سجل… » لـ $assistantName أو اضغط على + لإنشاء أول ملاحظة."
                             }
                         } else {
-                            "Dis « Note ça… » dans l’onglet Parler ou appuie sur + pour créer ton premier post-it."
+                            if (searchQuery.isNotBlank()) {
+                                if (semanticSearchEnabled) {
+                                    "Aucune fiche proche trouvée par le sens. Essaie un autre terme."
+                                } else {
+                                    "Je n’ai rien noté là-dessus. Essaie un autre mot-clé ou la recherche par le sens."
+                                }
+                            } else {
+                                "Dis « Note ça… » à $assistantName dans Parler ou appuie sur + pour créer ton premier post-it."
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
@@ -376,6 +393,8 @@ fun FichesScreen(
                                 editingNote = note
                                 showEditor = true
                             },
+                            onToggleChecklistItem = onToggleChecklistItem,
+                            onShareNote = onShareNote,
                         )
                     }
                 }
@@ -389,7 +408,7 @@ fun FichesScreen(
                 showEditor = true
             },
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text("Nouvelle fiche") },
+            text = { Text(if (isArabic) "ملاحظة جديدة" else "Nouvelle fiche") },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
@@ -406,6 +425,7 @@ fun FichesScreen(
             onDismiss = { showEditor = false },
             onSave = onSaveNote,
             onRequestDelete = onMoveToTrash,
+            onShareNote = onShareText,
         )
     }
 
@@ -435,6 +455,7 @@ fun FichesScreen(
 
     if (showNewCategoryDialog) {
         AddCategoryDialog(
+            isArabic = isArabic,
             onDismiss = { showNewCategoryDialog = false },
             onAdd = { name, color ->
                 onAddCategory(name, color)
@@ -446,6 +467,7 @@ fun FichesScreen(
 
 @Composable
 private fun AddCategoryDialog(
+    isArabic: Boolean,
     onDismiss: () -> Unit,
     onAdd: (String, String) -> Unit,
 ) {
@@ -455,14 +477,14 @@ private fun AddCategoryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nouvelle catégorie") },
+        title = { Text(if (isArabic) "تصنيف جديد" else "Nouvelle catégorie") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nom") },
-                    placeholder = { Text("Ex. Santé, Voyage…") },
+                    label = { Text(if (isArabic) "الاسم" else "Nom") },
+                    placeholder = { Text(if (isArabic) "مثال: صحة، سفر…" else "Ex. Santé, Voyage…") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -495,11 +517,11 @@ private fun AddCategoryDialog(
                 onClick = { onAdd(name, colorKey) },
                 enabled = name.isNotBlank(),
             ) {
-                Text("Ajouter")
+                Text(if (isArabic) "إضافة" else "Ajouter")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annuler") }
+            TextButton(onClick = onDismiss) { Text(if (isArabic) "إلغاء" else "Annuler") }
         },
     )
 }

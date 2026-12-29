@@ -41,6 +41,14 @@ enum class SaveBehavior(val labelFr: String, val subtitleFr: String) {
     NEVER("Jamais seul", "Uniquement sur commande explicite"),
 }
 
+enum class CompanionMood(val labelFr: String, val labelAr: String, val statusFr: String, val statusAr: String, val promptHintFr: String, val promptHintAr: String) {
+    WARM("Complice", "ودود", "À ton écoute", "يستمع إليك", "sois chaleureux, complice et naturel comme un ami proche", "كن ودوداً وقريباً كصديق حقيقي"),
+    JOYFUL("Joyeux", "مرح", "De bonne humeur", "بمزاج سعيد", "sois optimiste, souriant et légèrement taquin", "كن متفائلاً ومرحاً وخفيف الظل"),
+    CALM("Calme", "هادئ", "Serein & posé", "هادئ ومطمئن", "sois apaisant, doux et réconfortant", "كن هادئاً ولطيفاً ومريحاً"),
+    MOTIVATING("Motivant", "محفّز", "Prêt à te booster", "جاهز لتحفيزك", "sois encourageant, énergique et orienté action", "كن مشجعاً وإيجابياً ويدفع للعمل"),
+    CURIOUS("Curieux", "فضولي", "Envie de discuter", "متحمس للدردشة", "pose parfois une petite question sincère pour prolonger la discussion", "اطرح أحياناً سؤالاً لطيفاً لتعميق الحديث"),
+}
+
 data class MemoSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePalette: AppThemePalette = AppThemePalette.CHATGPT_SLATE,
@@ -65,11 +73,27 @@ data class MemoSettings(
     val handsFreeEnabled: Boolean = false,
     val semanticSearchEnabled: Boolean = false,
     val assistantName: String = "Mémo",
+    val userDisplayName: String = "",
+    val companionMood: CompanionMood = CompanionMood.WARM,
+    val totalExchanges: Int = 0,
+    val streakDays: Int = 0,
+    val lastInteractionDay: String = "",
     val personalityStyle: String = "Chaleureux & concis",
     val psychologyTone: String = "Empathique & bienveillant",
     val customPersonalityInstructions: String = "",
     val fastAnswerMode: Boolean = true,
     val appLanguage: String = "fr",
+    val activeThreadId: Long = 1L,
+    val dailyRitualEnabled: Boolean = true,
+    val ritualNotificationEnabled: Boolean = false,
+    val ritualHour: Int = 8,
+    val ritualMinute: Int = 30,
+    val lastUserMood: String = "",
+    val lastMoodDate: String = "",
+    val moodHistoryCsv: String = "",
+    val minimalistLaunchMode: Boolean = false,
+    val bargeInAutoEnabled: Boolean = true,
+    val bargeInSensitivity: Float = 0.65f,
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -99,11 +123,27 @@ class MemoPreferences(private val context: Context) {
         val HANDS_FREE_ENABLED = booleanPreferencesKey("hands_free_enabled")
         val SEMANTIC_SEARCH_ENABLED = booleanPreferencesKey("semantic_search_enabled")
         val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
+        val USER_DISPLAY_NAME = stringPreferencesKey("user_display_name")
+        val COMPANION_MOOD = stringPreferencesKey("companion_mood")
+        val TOTAL_EXCHANGES = intPreferencesKey("total_exchanges")
+        val STREAK_DAYS = intPreferencesKey("streak_days")
+        val LAST_INTERACTION_DAY = stringPreferencesKey("last_interaction_day")
         val PERSONALITY_STYLE = stringPreferencesKey("personality_style")
         val PSYCHOLOGY_TONE = stringPreferencesKey("psychology_tone")
         val CUSTOM_PERSONALITY_INSTRUCTIONS = stringPreferencesKey("custom_personality_instructions")
         val FAST_ANSWER_MODE = booleanPreferencesKey("fast_answer_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val ACTIVE_THREAD_ID = longPreferencesKey("active_thread_id")
+        val DAILY_RITUAL_ENABLED = booleanPreferencesKey("daily_ritual_enabled")
+        val RITUAL_NOTIFICATION_ENABLED = booleanPreferencesKey("ritual_notification_enabled")
+        val RITUAL_HOUR = intPreferencesKey("ritual_hour")
+        val RITUAL_MINUTE = intPreferencesKey("ritual_minute")
+        val LAST_USER_MOOD = stringPreferencesKey("last_user_mood")
+        val LAST_MOOD_DATE = stringPreferencesKey("last_mood_date")
+        val MOOD_HISTORY_CSV = stringPreferencesKey("mood_history_csv")
+        val MINIMALIST_LAUNCH_MODE = booleanPreferencesKey("minimalist_launch_mode")
+        val BARGE_IN_AUTO_ENABLED = booleanPreferencesKey("barge_in_auto_enabled")
+        val BARGE_IN_SENSITIVITY = floatPreferencesKey("barge_in_sensitivity")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
@@ -138,11 +178,28 @@ class MemoPreferences(private val context: Context) {
             handsFreeEnabled = prefs[Keys.HANDS_FREE_ENABLED] ?: false,
             semanticSearchEnabled = prefs[Keys.SEMANTIC_SEARCH_ENABLED] ?: false,
             assistantName = prefs[Keys.ASSISTANT_NAME]?.takeIf { it.isNotBlank() } ?: "Mémo",
+            userDisplayName = prefs[Keys.USER_DISPLAY_NAME].orEmpty(),
+            companionMood = prefs[Keys.COMPANION_MOOD]?.let { runCatching { CompanionMood.valueOf(it) }.getOrNull() }
+                ?: CompanionMood.WARM,
+            totalExchanges = prefs[Keys.TOTAL_EXCHANGES] ?: 0,
+            streakDays = prefs[Keys.STREAK_DAYS] ?: 0,
+            lastInteractionDay = prefs[Keys.LAST_INTERACTION_DAY].orEmpty(),
             personalityStyle = prefs[Keys.PERSONALITY_STYLE] ?: "Chaleureux & concis",
             psychologyTone = prefs[Keys.PSYCHOLOGY_TONE] ?: "Empathique & bienveillant",
             customPersonalityInstructions = prefs[Keys.CUSTOM_PERSONALITY_INSTRUCTIONS] ?: "",
             fastAnswerMode = prefs[Keys.FAST_ANSWER_MODE] ?: true,
             appLanguage = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "fr",
+            activeThreadId = prefs[Keys.ACTIVE_THREAD_ID] ?: 1L,
+            dailyRitualEnabled = prefs[Keys.DAILY_RITUAL_ENABLED] ?: true,
+            ritualNotificationEnabled = prefs[Keys.RITUAL_NOTIFICATION_ENABLED] ?: false,
+            ritualHour = prefs[Keys.RITUAL_HOUR] ?: 8,
+            ritualMinute = prefs[Keys.RITUAL_MINUTE] ?: 30,
+            lastUserMood = prefs[Keys.LAST_USER_MOOD].orEmpty(),
+            lastMoodDate = prefs[Keys.LAST_MOOD_DATE].orEmpty(),
+            moodHistoryCsv = prefs[Keys.MOOD_HISTORY_CSV].orEmpty(),
+            minimalistLaunchMode = prefs[Keys.MINIMALIST_LAUNCH_MODE] ?: false,
+            bargeInAutoEnabled = prefs[Keys.BARGE_IN_AUTO_ENABLED] ?: true,
+            bargeInSensitivity = prefs[Keys.BARGE_IN_SENSITIVITY] ?: 0.65f,
         )
     }
 
@@ -247,6 +304,33 @@ class MemoPreferences(private val context: Context) {
         context.memoDataStore.edit { it[Keys.ASSISTANT_NAME] = clean }
     }
 
+    suspend fun setUserDisplayName(name: String) {
+        context.memoDataStore.edit { it[Keys.USER_DISPLAY_NAME] = name.trim() }
+    }
+
+    suspend fun setCompanionMood(mood: CompanionMood) {
+        context.memoDataStore.edit { it[Keys.COMPANION_MOOD] = mood.name }
+    }
+
+    suspend fun recordExchangeToday() {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val cal = java.util.Calendar.getInstance()
+        val today = fmt.format(cal.time)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        val yesterday = fmt.format(cal.time)
+
+        context.memoDataStore.edit { prefs ->
+            val currentTotal = prefs[Keys.TOTAL_EXCHANGES] ?: 0
+            prefs[Keys.TOTAL_EXCHANGES] = currentTotal + 1
+            val lastDay = prefs[Keys.LAST_INTERACTION_DAY].orEmpty()
+            val currentStreak = prefs[Keys.STREAK_DAYS] ?: 0
+            if (lastDay != today) {
+                prefs[Keys.STREAK_DAYS] = if (lastDay == yesterday) currentStreak + 1 else 1
+                prefs[Keys.LAST_INTERACTION_DAY] = today
+            }
+        }
+    }
+
     suspend fun setPersonalityStyle(style: String) {
         context.memoDataStore.edit { it[Keys.PERSONALITY_STYLE] = style }
     }
@@ -266,5 +350,48 @@ class MemoPreferences(private val context: Context) {
     suspend fun setAppLanguage(lang: String) {
         val clean = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
         context.memoDataStore.edit { it[Keys.APP_LANGUAGE] = clean }
+    }
+
+    suspend fun setActiveThreadId(threadId: Long) {
+        context.memoDataStore.edit { it[Keys.ACTIVE_THREAD_ID] = threadId.coerceAtLeast(1L) }
+    }
+
+    suspend fun setDailyRitualEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.DAILY_RITUAL_ENABLED] = enabled }
+    }
+
+    suspend fun setRitualNotification(enabled: Boolean, hour: Int, minute: Int) {
+        context.memoDataStore.edit {
+            it[Keys.RITUAL_NOTIFICATION_ENABLED] = enabled
+            it[Keys.RITUAL_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.RITUAL_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun recordUserMood(moodKey: String) {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val today = fmt.format(java.util.Date())
+        context.memoDataStore.edit { prefs ->
+            prefs[Keys.LAST_USER_MOOD] = moodKey
+            prefs[Keys.LAST_MOOD_DATE] = today
+            val existing = prefs[Keys.MOOD_HISTORY_CSV].orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.contains(":") && !it.startsWith("$today:") }
+                .takeLast(13)
+            prefs[Keys.MOOD_HISTORY_CSV] = (existing + "$today:$moodKey").joinToString(",")
+        }
+    }
+
+    suspend fun setMinimalistLaunchMode(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.MINIMALIST_LAUNCH_MODE] = enabled }
+    }
+
+    suspend fun setBargeInAutoEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.BARGE_IN_AUTO_ENABLED] = enabled }
+    }
+
+    suspend fun setBargeInSensitivity(sensitivity: Float) {
+        context.memoDataStore.edit { it[Keys.BARGE_IN_SENSITIVITY] = sensitivity.coerceIn(0.2f, 1.0f) }
     }
 }

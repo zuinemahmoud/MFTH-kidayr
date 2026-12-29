@@ -18,10 +18,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,9 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.MemoNoteEntity
+import com.example.domain.ChecklistHelper
 import com.example.domain.FrenchDateParser
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.postItPaletteFor
@@ -77,6 +84,8 @@ fun PostItNoteCard(
     note: MemoNoteEntity,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleChecklistItem: ((MemoNoteEntity, Int) -> Unit)? = null,
+    onShareNote: ((MemoNoteEntity) -> Unit)? = null,
 ) {
     val isDark = LocalIsDarkTheme.current
     val palette = postItPaletteFor(note.colorKey)
@@ -151,7 +160,51 @@ fun PostItNoteCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (note.content.isNotBlank() && note.content.trim() != note.title.trim()) {
+            val checklistItems = ChecklistHelper.parseItems(note.content)
+            if (checklistItems.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    checklistItems.take(4).forEach { item ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(
+                                    if (onToggleChecklistItem != null) {
+                                        Modifier.clickable { onToggleChecklistItem(note, item.lineIndex) }
+                                    } else Modifier
+                                )
+                                .padding(vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (item.isChecked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                                contentDescription = if (item.isChecked) "Fait" else "À faire",
+                                tint = if (item.isChecked) MaterialTheme.colorScheme.primary else subtleText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = item.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (item.isChecked) subtleText.copy(alpha = 0.7f) else textColor,
+                                textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    ChecklistHelper.progressSummary(note.content)?.let { summary ->
+                        Text(
+                            text = if (checklistItems.size > 4) "$summary • +${checklistItems.size - 4}" else summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            } else if (note.content.isNotBlank() && note.content.trim() != note.title.trim()) {
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = note.content,
@@ -202,6 +255,14 @@ fun PostItNoteCard(
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(12.dp),
                         )
+                        if (note.recurrenceRule == "DAILY" || note.recurrenceRule == "WEEKLY") {
+                            Icon(
+                                imageVector = Icons.Filled.Repeat,
+                                contentDescription = if (note.recurrenceRule == "DAILY") "Quotidien" else "Hebdomadaire",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                         Text(
                             text = FrenchDateParser.formatFrenchDateTime(rem),
                             style = MaterialTheme.typography.labelSmall,
@@ -213,7 +274,7 @@ fun PostItNoteCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -224,7 +285,21 @@ fun PostItNoteCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = subtleText.copy(alpha = 0.8f),
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                if (onShareNote != null) {
+                    IconButton(
+                        onClick = { onShareNote(note) },
+                        modifier = Modifier.testTag("note_share_${note.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Partager",
+                            tint = subtleText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
             }
         }
 

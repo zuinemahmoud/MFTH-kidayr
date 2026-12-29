@@ -21,7 +21,11 @@ class DailyBackupWorker(
         val settings = app.container.preferences.settingsFlow.first()
         if (!settings.autoBackupEnabled) return Result.success()
         val uriStr = settings.backupFolderUri ?: return Result.success()
-        val result = app.container.backupManager.exportToFolder(Uri.parse(uriStr), includeDatedSnapshot = true)
+        val result = app.container.backupManager.exportToFolder(
+            Uri.parse(uriStr),
+            includeDatedSnapshot = true,
+            assistantName = settings.assistantName,
+        )
         if (result.success) {
             app.container.preferences.setLastBackupAt(System.currentTimeMillis())
             return Result.success()
