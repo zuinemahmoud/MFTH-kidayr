@@ -78,14 +78,10 @@ class MemoRepository(
         if (trimmed.isEmpty()) return noteDao.observeActiveNotes()
 
         val likeQuery = "%$trimmed%"
-        val ftsTokens = trimmed
-            .replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 2 }
-            .map { "${it}*" }
+        val ftsQuery = buildFtsQuery(trimmed)
 
-        return if (ftsTokens.isNotEmpty()) {
-            noteDao.searchActiveNotesFts(ftsTokens.joinToString(" AND "), likeQuery)
+        return if (ftsQuery != null) {
+            noteDao.searchActiveNotesFts(ftsQuery, likeQuery)
         } else {
             noteDao.searchActiveNotesLike(likeQuery)
         }
@@ -97,8 +93,8 @@ class MemoRepository(
         val exact = noteDao.findMatchingNotesSync("%$trimmed%")
         if (exact.isNotEmpty()) return exact
 
-        val words = trimmed.split(Regex("\\s+"))
-            .map { it.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "") }
+        val words = trimmed.split(WHITESPACE_REGEX)
+            .map { it.lowercase().replace(NON_WORD_REGEX, "") }
             .filter { it.length >= 3 && it !in FRENCH_STOPWORDS }
         if (words.isEmpty()) return emptyList()
 
@@ -204,6 +200,20 @@ class MemoRepository(
 
     companion object {
         const val DEFAULT_THREAD_ID = 1L
+        private val FTS_CLEAN_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val NON_WORD_REGEX = Regex("[^\\p{L}\\p{N}]")
+        private val FTS_RESERVED = setOf("and", "or", "not", "near")
+
+        fun buildFtsQuery(rawQuery: String): String? {
+            val tokens = rawQuery.trim()
+                .replace(FTS_CLEAN_REGEX, " ")
+                .split(WHITESPACE_REGEX)
+                .map { it.lowercase() }
+                .filter { it.length >= 2 && it !in FTS_RESERVED }
+                .map { "${it}*" }
+            return if (tokens.isNotEmpty()) tokens.joinToString(" AND ") else null
+        }
 
         private val FRENCH_STOPWORDS = setOf(
             "les", "des", "une", "est", "que", "qui", "pour", "dans", "sur", "par",

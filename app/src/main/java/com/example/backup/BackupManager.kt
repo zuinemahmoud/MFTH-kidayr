@@ -80,13 +80,13 @@ class BackupManager(
     suspend fun importFromFile(fileUri: Uri): ImportResult =
         withContext(Dispatchers.IO) {
             try {
-                val raw = context.contentResolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
+                val raw = context.contentResolver.openInputStream(fileUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: return@withContext ImportResult(false, "Impossible de lire le fichier sélectionné.")
 
                 val root = JSONObject(raw)
                 val categoriesArr = root.optJSONArray("categories") ?: JSONArray()
                 for (i in 0 until categoriesArr.length()) {
-                    val obj = categoriesArr.getJSONObject(i)
+                    val obj = categoriesArr.optJSONObject(i) ?: continue
                     val name = obj.optString("name").trim()
                     val colorKey = obj.optString("colorKey", "sand")
                     val isDefault = obj.optBoolean("isDefault", false)
@@ -102,14 +102,14 @@ class BackupManager(
                 val notesArr = root.optJSONArray("notes") ?: JSONArray()
                 var importedNotes = 0
                 for (i in 0 until notesArr.length()) {
-                    val obj = notesArr.getJSONObject(i)
+                    val obj = notesArr.optJSONObject(i) ?: continue
                     val title = obj.optString("title", "Sans titre")
                     val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                     val key = "$title|$createdAt"
                     if (key in existingNotes) continue
 
-                    val reminderAt = if (obj.isNull("reminderAt")) null else obj.optLong("reminderAt")
-                    val deletedAt = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt")
+                    val reminderAt = if (obj.isNull("reminderAt")) null else obj.optLong("reminderAt").takeIf { it > 0L }
+                    val deletedAt = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt").takeIf { it > 0L }
 
                     repository.saveNote(
                         MemoNoteEntity(
@@ -140,7 +140,7 @@ class BackupManager(
                     .toMutableMap()
                 val threadsArr = root.optJSONArray("threads") ?: JSONArray()
                 for (i in 0 until threadsArr.length()) {
-                    val obj = threadsArr.getJSONObject(i)
+                    val obj = threadsArr.optJSONObject(i) ?: continue
                     val oldId = obj.optLong("id", MemoRepository.DEFAULT_THREAD_ID)
                     val title = obj.optString("title", "Discussion").trim().ifBlank { "Discussion" }
                     val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
@@ -166,7 +166,7 @@ class BackupManager(
                 val journalArr = root.optJSONArray("journal") ?: JSONArray()
                 var importedJournal = 0
                 for (i in 0 until journalArr.length()) {
-                    val obj = journalArr.getJSONObject(i)
+                    val obj = journalArr.optJSONObject(i) ?: continue
                     val speaker = obj.optString("speaker", "USER")
                     val text = obj.optString("text", "")
                     val ts = obj.optLong("timestamp", System.currentTimeMillis())
@@ -322,7 +322,12 @@ class BackupManager(
                         sb.appendLine("- **Tags :** ${note.tags}")
                     }
                     note.reminderAt?.let { rem ->
-                        sb.appendLine("- **Rappel :** ${FrenchDateParser.formatShortDate(rem)}")
+                        val recSuffix = when (note.recurrenceRule.uppercase()) {
+                            "DAILY" -> " (chaque jour)"
+                            "WEEKLY" -> " (chaque semaine)"
+                            else -> ""
+                        }
+                        sb.appendLine("- **Rappel :** ${FrenchDateParser.formatShortDate(rem)}$recSuffix")
                     }
                     sb.appendLine()
                     sb.appendLine(note.content)

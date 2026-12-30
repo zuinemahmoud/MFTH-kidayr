@@ -75,18 +75,28 @@ object DeviceActionHelper {
             return false to (if (isArabic) "تعذر الوصول إلى تطبيقات الجهاز." else "Impossible d'accéder aux applications de l'appareil.")
         }
 
-        // 1. Direct label match
-        for (info in resolveInfos) {
-            val label = info.loadLabel(pm).toString()
-            val normLabel = FrenchDateParser.normalize(label)
-            if (normLabel.equals(normQuery, ignoreCase = true) || normLabel.contains(normQuery) || normQuery.contains(normLabel)) {
-                val pkg = info.activityInfo.packageName
-                val launch = pm.getLaunchIntentForPackage(pkg)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launch)
-                    return true to (if (isArabic) "أفتح $label." else "J’ouvre $label.")
+        // 1. Direct label match ranked: exact -> startsWith -> contains (ignore 1-char labels)
+        val rankedMatch = resolveInfos
+            .mapNotNull { info ->
+                val label = info.loadLabel(pm).toString()
+                val normLabel = FrenchDateParser.normalize(label).trim()
+                if (normLabel.isEmpty()) return@mapNotNull null
+                val score = when {
+                    normLabel == normQuery -> 3
+                    normQuery.length >= 2 && normLabel.startsWith(normQuery) -> 2
+                    normLabel.length >= 2 && normQuery.startsWith(normLabel) -> 2
+                    normQuery.length >= 3 && normLabel.contains(normQuery) -> 1
+                    normLabel.length >= 3 && normQuery.contains(normLabel) -> 1
+                    else -> 0
                 }
+                if (score > 0) Triple(info, label, score) else null
+            }
+            .maxByOrNull { it.third }
+
+        if (rankedMatch != null) {
+            val (info, label) = rankedMatch
+            if (launchPackageSafely(context, info.activityInfo.packageName)) {
+                return true to (if (isArabic) "أفتح $label." else "J’ouvre $label.")
             }
         }
 
@@ -101,10 +111,7 @@ object DeviceActionHelper {
                 val pkg = info.activityInfo.packageName.lowercase()
                 val normLabel = FrenchDateParser.normalize(label)
                 if (aliases.any { alias -> normLabel.contains(alias) || pkg.contains(alias) }) {
-                    val launch = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
-                    if (launch != null) {
-                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(launch)
+                    if (launchPackageSafely(context, info.activityInfo.packageName)) {
                         return true to (if (isArabic) "أفتح $label." else "J’ouvre $label.")
                     }
                 }
@@ -113,6 +120,14 @@ object DeviceActionHelper {
 
         return false to (if (isArabic) "لم أجد التطبيق « $rawQuery » على هاتفك." else "Je n’ai pas trouvé l’application « $rawQuery » sur ton téléphone.")
     }
+
+    private fun launchPackageSafely(context: Context, packageName: String): Boolean =
+        runCatching {
+            val launch = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            true
+        }.getOrDefault(false)
 
     fun performWebSearch(context: Context, rawQuery: String, isArabic: Boolean = false): Pair<Boolean, String> {
         val query = rawQuery.trim()

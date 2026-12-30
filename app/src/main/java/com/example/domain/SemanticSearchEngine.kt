@@ -45,6 +45,14 @@ object SemanticSearchEngine {
         "ان", "كان", "او", "لا", "ما", "كل", "بعد", "قبل", "عند", "بين",
     )
 
+    private val WORD_TO_CLUSTERS: Map<String, IntArray> = buildMap<String, MutableList<Int>> {
+        CONCEPT_CLUSTERS.forEachIndexed { idx, cluster ->
+            for (word in cluster) {
+                getOrPut(word) { mutableListOf() }.add(idx)
+            }
+        }
+    }.mapValues { it.value.toIntArray() }
+
     private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9\\u0600-\\u06FF]+")
 
     fun search(notes: List<MemoNoteEntity>, rawQuery: String, minScore: Double = 0.14): List<MemoNoteEntity> {
@@ -75,6 +83,9 @@ object SemanticSearchEngine {
             .replace('ى', 'ي')
             .replace('ئ', 'ي')
             .replace('ؤ', 'و')
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
 
     private fun buildVector(normalizedText: String): Map<String, Double> {
         val tokens = normalizedText.split(TOKEN_SPLIT_REGEX).filter { it.length >= 2 && it !in STOPWORDS }
@@ -88,9 +99,16 @@ object SemanticSearchEngine {
                 vec["w:$stem"] = (vec["w:$stem"] ?: 0.0) + 1.8
             }
 
-            // Concept expansion weight (FR + AR synonyms)
-            CONCEPT_CLUSTERS.forEachIndexed { idx, cluster ->
-                if (tok in cluster || stem in cluster) {
+            // Concept expansion weight (FR + AR synonyms) via O(1) lookup
+            val tokClusters = WORD_TO_CLUSTERS[tok]
+            val stemClusters = if (stem != tok) WORD_TO_CLUSTERS[stem] else null
+            if (tokClusters != null) {
+                for (idx in tokClusters) {
+                    val key = "c:$idx"
+                    vec[key] = (vec[key] ?: 0.0) + 2.2
+                }
+            } else if (stemClusters != null) {
+                for (idx in stemClusters) {
                     val key = "c:$idx"
                     vec[key] = (vec[key] ?: 0.0) + 2.2
                 }

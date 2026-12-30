@@ -1626,6 +1626,32 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     fun importBackupFile(uri: Uri) {
         viewModelScope.launch {
             val result = backupManager.importFromFile(uri)
+            if (result.success && result.notesImported > 0) {
+                val now = System.currentTimeMillis()
+                val ctx = getApplication<Application>()
+                ReminderScheduler.ensureNotificationChannel(ctx, settings.value.assistantName)
+                val notes = repo.getAllNotesSync().filter { !it.isDeleted && it.reminderAt != null }
+                for (note in notes) {
+                    val trigger = note.reminderAt ?: continue
+                    val target = when {
+                        trigger > now -> trigger
+                        note.recurrenceRule == "DAILY" || note.recurrenceRule == "WEEKLY" -> {
+                            val next = ReminderScheduler.nextRecurrenceMillis(trigger, note.recurrenceRule) ?: continue
+                            repo.saveNote(note.copy(reminderAt = next))
+                            next
+                        }
+                        else -> continue
+                    }
+                    ReminderScheduler.scheduleReminder(
+                        context = ctx,
+                        noteId = note.id,
+                        title = note.title,
+                        content = note.content,
+                        triggerAtMillis = target,
+                        recurrenceRule = note.recurrenceRule,
+                    )
+                }
+            }
             _feedbackMessage.value = result.message
         }
     }

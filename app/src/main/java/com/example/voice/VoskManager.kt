@@ -42,6 +42,9 @@ class VoskManager(
     private val isArabic: Boolean get() = currentLang == "ar"
     private val modelDir: File get() = File(voskRoot, if (isArabic) "model-ar" else "model-fr")
 
+    private val modelLock = Any()
+    private val serviceLock = Any()
+    private val startSessionSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private var voskModel: Model? = null
     private var speechService: SpeechService? = null
 
@@ -56,9 +59,11 @@ class VoskManager(
         val next = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
         if (next == currentLang) return
         stopListening()
-        runCatching { voskModel?.close() }
-        voskModel = null
-        currentLang = next
+        synchronized(modelLock) {
+            runCatching { voskModel?.close() }
+            voskModel = null
+            currentLang = next
+        }
         _uiState.update { it.copy(statusMessage = null) }
         refreshInstalledState()
     }
@@ -84,6 +89,15 @@ class VoskManager(
             _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
             return@withContext Result.failure(IllegalStateException(msg))
         }
+        if (!com.example.online.NetworkUtils.isNetworkAvailable(context)) {
+            val msg = if (isArabic) {
+                "لا يوجد اتصال بالإنترنت. يمكنك استيراد ملف Vosk محلياً من الإعدادات."
+            } else {
+                "Pas de connexion Internet. Reconnecte-toi pour télécharger ou importe une archive Vosk locale."
+            }
+            _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
         _uiState.update {
             it.copy(
                 isDownloading = true,
@@ -97,7 +111,7 @@ class VoskManager(
             var redirects = 0
             while (redirects < 6) {
                 val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     connectTimeout = 20_000
                     readTimeout = 45_000
                     setRequestProperty("User-Agent", "MemoAndroidApp/1.0")
@@ -131,6 +145,8 @@ class VoskManager(
             }
             val total = activeConn.contentLengthLong
             var downloaded = 0L
+            var lastReportedPct = -1
+            var lastReportMs = 0L
             activeConn.inputStream.use { input ->
                 FileOutputStream(zipFile).use { out ->
                     val buffer = ByteArray(64 * 1024)
@@ -141,7 +157,14 @@ class VoskManager(
                         out.write(buffer, 0, read)
                         downloaded += read
                         if (total > 0L) {
-                            _uiState.update { it.copy(downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)) }
+                            val ratio = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            val pct = (ratio * 100f).toInt()
+                            val nowMs = System.currentTimeMillis()
+                            if (pct != lastReportedPct && (nowMs - lastReportMs >= 120L || pct >= 100)) {
+                                lastReportedPct = pct
+                                lastReportMs = nowMs
+                                _uiState.update { it.copy(downloadProgress = ratio) }
+                            }
                         }
                     }
                     out.flush()
@@ -185,7 +208,13 @@ class VoskManager(
             throw e
         } catch (e: Exception) {
             zipFile.delete()
-            val msg = if (isArabic) "خطأ Vosk: ${e.localizedMessage ?: "الشبكة"}" else "Erreur Vosk : ${e.localizedMessage ?: "réseau"}"
+            val detail = when (e) {
+                is java.net.UnknownHostException -> if (isArabic) "انقطاع الإنترنت" else "hors ligne"
+                is java.net.SocketTimeoutException -> if (isArabic) "انتهت المهلة" else "délai dépassé"
+                is javax.net.ssl.SSLException -> if (isArabic) "خطأ شهادة SSL" else "certificat SSL invalide"
+                else -> e.localizedMessage ?: if (isArabic) "الشبكة" else "réseau"
+            }
+            val msg = if (isArabic) "خطأ Vosk: $detail" else "Erreur Vosk : $detail"
             _uiState.update { it.copy(isDownloading = false, downloadProgress = null, statusMessage = msg) }
             Result.failure(e)
         } finally {
@@ -233,9 +262,11 @@ class VoskManager(
 
     fun deleteModel() {
         stopListening()
-        runCatching { voskModel?.close() }
-        voskModel = null
-        modelDir.deleteRecursively()
+        synchronized(modelLock) {
+            runCatching { voskModel?.close() }
+            voskModel = null
+            modelDir.deleteRecursively()
+        }
         refreshInstalledState()
         _uiState.update { it.copy(statusMessage = if (isArabic) "تم حذف نموذج Vosk." else "Modèle Vosk supprimé.") }
     }
@@ -254,11 +285,28 @@ class VoskManager(
             return@withContext false
         }
         stopListening()
+        val mySeq = startSessionSeq.incrementAndGet()
         return@withContext try {
-            val model = voskModel ?: Model(modelDir.absolutePath).also { voskModel = it }
-            val recognizer = Recognizer(model, SAMPLE_RATE)
-            val service = SpeechService(recognizer, SAMPLE_RATE)
-            speechService = service
+            val service = synchronized(modelLock) {
+                if (startSessionSeq.get() != mySeq) return@withContext false
+                val model = voskModel ?: Model(modelDir.absolutePath).also { voskModel = it }
+                if (startSessionSeq.get() != mySeq) return@withContext false
+                val recognizer = Recognizer(model, SAMPLE_RATE)
+                val candidate = SpeechService(recognizer, SAMPLE_RATE)
+                val accepted = synchronized(serviceLock) {
+                    if (startSessionSeq.get() != mySeq) {
+                        false
+                    } else {
+                        speechService = candidate
+                        true
+                    }
+                }
+                if (!accepted) {
+                    runCatching { candidate.shutdown() }
+                    return@withContext false
+                }
+                candidate
+            }
             _uiState.update { it.copy(isListening = true, partialText = "", statusMessage = null) }
             service.startListening(object : RecognitionListener {
                 override fun onPartialResult(hypothesis: String?) {
@@ -289,7 +337,11 @@ class VoskManager(
                         it.copy(
                             isListening = false,
                             partialText = "",
-                            statusMessage = "Erreur Vosk : ${e?.localizedMessage ?: "micro"}",
+                            statusMessage = if (isArabic) {
+                                "خطأ Vosk: ${e?.localizedMessage ?: "الميكروفون"}"
+                            } else {
+                                "Erreur Vosk : ${e?.localizedMessage ?: "micro"}"
+                            },
                         )
                     }
                 }
@@ -300,11 +352,16 @@ class VoskManager(
             })
             true
         } catch (e: Throwable) {
+            stopListening()
             _uiState.update {
                 it.copy(
                     isListening = false,
                     partialText = "",
-                    statusMessage = "Impossible de démarrer Vosk : ${e.localizedMessage ?: "erreur"}",
+                    statusMessage = if (isArabic) {
+                        "تعذر تشغيل Vosk: ${e.localizedMessage ?: "خطأ"}"
+                    } else {
+                        "Impossible de démarrer Vosk : ${e.localizedMessage ?: "erreur"}"
+                    },
                 )
             }
             false
@@ -312,18 +369,23 @@ class VoskManager(
     }
 
     fun stopListening() {
-        runCatching {
-            speechService?.stop()
-            speechService?.shutdown()
+        startSessionSeq.incrementAndGet()
+        val toStop = synchronized(serviceLock) {
+            speechService.also { speechService = null }
         }
-        speechService = null
+        runCatching {
+            toStop?.stop()
+            toStop?.shutdown()
+        }
         _uiState.update { it.copy(isListening = false, partialText = "") }
     }
 
     fun release() {
         stopListening()
-        runCatching { voskModel?.close() }
-        voskModel = null
+        synchronized(modelLock) {
+            runCatching { voskModel?.close() }
+            voskModel = null
+        }
     }
 
     private fun extractZipSafely(zipFile: File): Boolean {

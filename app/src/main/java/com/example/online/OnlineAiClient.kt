@@ -54,6 +54,7 @@ object OnlineAiClient {
         is java.net.SocketTimeoutException -> "délai dépassé"
         is java.net.ConnectException -> "connexion impossible"
         is javax.net.ssl.SSLException -> "certificat/autorité SSL invalide (vérifie la date et l’heure)"
+        is org.json.JSONException -> "réponse serveur invalide ou incomplète"
         else -> e.localizedMessage ?: "erreur réseau"
     }
 
@@ -132,10 +133,11 @@ object OnlineAiClient {
 
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(raw)
-            val text = json.getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .optString("content", "")
+            val text = json.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content", "")
+                .orEmpty()
             Result.success(text)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(formatNetworkError(e), e))
@@ -197,12 +199,13 @@ object OnlineAiClient {
 
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(raw)
-            val text = json.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .optString("text", "")
+            val text = json.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text", "")
+                .orEmpty()
             Result.success(text)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(formatNetworkError(e), e))
@@ -294,6 +297,9 @@ object OnlineAiClient {
     private fun transcribeOpenAi(provider: OnlineProviderConfig, audioFile: File, language: String): Result<String> {
         val langCode = if (language.lowercase().startsWith("ar")) "ar" else "fr"
         val base = provider.baseUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://") && !base.startsWith("http://")) {
+            return Result.failure(IllegalArgumentException("URL invalide"))
+        }
         val endpoint = "$base/audio/transcriptions"
         val boundary = "----MemoBoundary${System.currentTimeMillis()}"
         if (!audioFile.exists() || audioFile.length() == 0L || audioFile.length() > MAX_AUDIO_BYTES) {
@@ -345,6 +351,9 @@ object OnlineAiClient {
             "Transcris exactement cet audio en français, sans commentaire."
         }
         val base = provider.baseUrl.trim().ifEmpty { "https://generativelanguage.googleapis.com/v1beta" }.trimEnd('/')
+        if (!base.startsWith("https://") && !base.startsWith("http://")) {
+            return Result.failure(IllegalArgumentException("URL invalide"))
+        }
         val model = provider.sttModelName.trim().removePrefix("models/")
         val endpoint = "$base/models/$model:generateContent"
         if (!audioFile.exists() || audioFile.length() == 0L || audioFile.length() > MAX_AUDIO_BYTES) {
@@ -385,9 +394,10 @@ object OnlineAiClient {
             }
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val text = JSONObject(raw)
-                .getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts")
-                .getJSONObject(0).optString("text", "")
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")
+                ?.optJSONObject(0)?.optString("text", "")
+                .orEmpty()
             Result.success(text)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(formatNetworkError(e), e))

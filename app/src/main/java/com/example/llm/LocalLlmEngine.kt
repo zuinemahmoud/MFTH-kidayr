@@ -96,8 +96,10 @@ class LocalLlmEngine {
         systemInstruction: String,
         fastMode: Boolean = true,
     ): Flow<String> = flow {
-        val (activeEngine, startGen) = mutex.withLock {
-            synchronized(engineLock) { engine to activeGeneration }
+        val (activeEngine, startGen) = synchronized(engineLock) {
+            val e = engine
+            if (e != null) activeStreams++
+            e to activeGeneration
         }
         if (activeEngine == null) error("Aucun modèle local chargé.")
 
@@ -128,64 +130,106 @@ class LocalLlmEngine {
             throw e
         } finally {
             runCatching { conversation?.close() }
+            val deferredClose = synchronized(engineLock) {
+                activeStreams = (activeStreams - 1).coerceAtLeast(0)
+                if (activeStreams == 0 && pendingClose != null) {
+                    val toClose = pendingClose
+                    pendingClose = null
+                    toClose
+                } else {
+                    null
+                }
+            }
+            if (deferredClose != null) {
+                closeAsync(deferredClose, "MemoLlmDeferredClose")
+            }
         }
     }.flowOn(Dispatchers.IO)
 
     private val engineLock = Any()
+    private var activeStreams: Int = 0
+    private var pendingClose: Engine? = null
     @Volatile private var activeGeneration: Long = 0L
 
     fun releaseForLowMemory() {
-        val toClose: Engine?
+        val toCloseNow: Engine?
         val previousName = (_state.value as? LlmEngineState.Ready)?.modelName
+        var hadEngine = false
         synchronized(engineLock) {
             activeGeneration++
-            toClose = engine
-            engine = null
-            loadedFileName = null
-            loadedPath = null
+            val current = engine
+            if (current != null) {
+                hadEngine = true
+                engine = null
+                loadedFileName = null
+                loadedPath = null
+                if (activeStreams == 0) {
+                    toCloseNow = current
+                } else {
+                    pendingClose = current
+                    toCloseNow = null
+                }
+            } else {
+                toCloseNow = null
+            }
         }
-        if (toClose != null) {
+        if (hadEngine) {
             _state.value = if (previousName != null) {
                 LlmEngineState.ReleasedLowMemory(previousName)
             } else {
                 LlmEngineState.Idle
             }
             com.example.domain.AppDiagnostics.recordMemoryTrim("Libération $previousName (mémoire faible)")
-            // Never block main thread inside Application.onTrimMemory / onLowMemory
-            Thread({ runCatching { toClose.close() } }, "MemoLlmClose").apply {
-                isDaemon = true
-                start()
+            if (toCloseNow != null) {
+                // Never block main thread inside Application.onTrimMemory / onLowMemory
+                closeAsync(toCloseNow, "MemoLlmClose")
             }
         }
     }
 
     fun unload() {
-        val toClose: Engine?
+        val toCloseNow: Engine?
         synchronized(engineLock) {
             activeGeneration++
-            toClose = engine
+            val current = engine
             engine = null
             loadedFileName = null
             loadedPath = null
+            if (current != null && activeStreams == 0) {
+                toCloseNow = current
+            } else {
+                if (current != null) pendingClose = current
+                toCloseNow = null
+            }
         }
         _state.value = LlmEngineState.Idle
-        if (toClose != null) {
-            Thread({ runCatching { toClose.close() } }, "MemoLlmUnload").apply {
-                isDaemon = true
-                start()
-            }
+        if (toCloseNow != null) {
+            closeAsync(toCloseNow, "MemoLlmUnload")
         }
     }
 
     private fun closeInternal() {
-        val toClose: Engine?
+        val toCloseNow: Engine?
         synchronized(engineLock) {
             activeGeneration++
-            toClose = engine
+            val current = engine
             engine = null
             loadedFileName = null
             loadedPath = null
+            if (current != null && activeStreams == 0) {
+                toCloseNow = current
+            } else {
+                if (current != null) pendingClose = current
+                toCloseNow = null
+            }
         }
-        runCatching { toClose?.close() }
+        runCatching { toCloseNow?.close() }
+    }
+
+    private fun closeAsync(target: Engine, threadName: String) {
+        Thread({ runCatching { target.close() } }, threadName).apply {
+            isDaemon = true
+            start()
+        }
     }
 }

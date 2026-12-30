@@ -64,7 +64,10 @@ class AutoBargeInMonitor(
             audioRecord = record
 
             try {
-                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                if (record.state != AudioRecord.STATE_INITIALIZED ||
+                    !running.get() ||
+                    sessionSeq.get() != mySession
+                ) {
                     return@Thread
                 }
                 record.startRecording()
