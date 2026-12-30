@@ -196,7 +196,7 @@ class ModelManager(private val context: Context) {
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", "MemoAndroidApp/1.0")
                     if (forwardAuth) {
-                        setRequestProperty("Authorization", "Bearer ${hfToken!!.trim()}")
+                        setRequestProperty("Authorization", "Bearer ${hfToken.trim()}")
                     }
                     if (existingBytes > 0L) {
                         setRequestProperty("Range", "bytes=$existingBytes-")

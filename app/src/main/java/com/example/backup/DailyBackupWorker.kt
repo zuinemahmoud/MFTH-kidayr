@@ -21,16 +21,23 @@ class DailyBackupWorker(
         val settings = app.container.preferences.settingsFlow.first()
         if (!settings.autoBackupEnabled) return Result.success()
         val uriStr = settings.backupFolderUri ?: return Result.success()
-        val result = app.container.backupManager.exportToFolder(
-            Uri.parse(uriStr),
-            includeDatedSnapshot = true,
-            assistantName = settings.assistantName,
-        )
-        if (result.success) {
-            app.container.preferences.setLastBackupAt(System.currentTimeMillis())
-            return Result.success()
+        return try {
+            val result = app.container.backupManager.exportToFolder(
+                Uri.parse(uriStr),
+                includeDatedSnapshot = true,
+                assistantName = settings.assistantName,
+            )
+            if (result.success) {
+                app.container.preferences.setLastBackupAt(System.currentTimeMillis())
+                Result.success()
+            } else {
+                Result.retry()
+            }
+        } catch (_: SecurityException) {
+            Result.failure()
+        } catch (_: Exception) {
+            Result.retry()
         }
-        return Result.retry()
     }
 
     companion object {

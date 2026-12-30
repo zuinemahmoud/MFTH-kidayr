@@ -12,6 +12,8 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.MemoApplication
 import com.example.R
+import com.example.domain.AppDiagnostics
+import com.example.domain.DiagLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -23,10 +25,20 @@ class ReminderReceiver : BroadcastReceiver() {
         val isSummary = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_EVENING_SUMMARY, false)
         val isDailyRitual = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_DAILY_RITUAL, false)
         val recurrenceRule = intent.getStringExtra(ReminderScheduler.EXTRA_RECURRENCE_RULE) ?: "NONE"
+        val isSnooze = intent.action == ReminderScheduler.ACTION_SNOOZE
         val pendingResult = goAsync()
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (isSnooze) {
+                    val noteId = intent.getLongExtra(ReminderScheduler.EXTRA_NOTE_ID, 0L)
+                    val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE).orEmpty().ifBlank { "Rappel" }
+                    val content = intent.getStringExtra(ReminderScheduler.EXTRA_CONTENT).orEmpty()
+                    NotificationManagerCompat.from(context).cancel(noteId.toInt())
+                    ReminderScheduler.scheduleSnooze(context, noteId, title, content)
+                    return@launch
+                }
+
                 val app = context.applicationContext as? MemoApplication
                 val prefs = app?.container?.preferences?.settingsFlow?.first()
                 val companionName = prefs?.assistantName?.ifBlank { "Mémo" } ?: "Mémo"
@@ -101,39 +113,58 @@ class ReminderReceiver : BroadcastReceiver() {
                     ?: if (isAr) "تذكير · $companionName" else "Rappel · $companionName"
                 val content = intent.getStringExtra(ReminderScheduler.EXTRA_CONTENT).orEmpty()
                 val fallback = if (isAr) "طلبت مني أن أذكّرك بهذا." else "Tu m’as demandé de te rappeler ceci."
-                postNotification(context, noteId.toInt(), title, content.ifBlank { fallback })
+                postNotification(
+                    context = context,
+                    id = noteId.toInt(),
+                    title = title,
+                    content = content.ifBlank { fallback },
+                    snoozeNoteId = noteId,
+                    snoozeLabel = if (isAr) "+10 د" else "+10 min",
+                )
 
-                val effectiveRule = if (recurrenceRule != "NONE") {
-                    recurrenceRule
-                } else {
-                    app?.container?.repository?.getNoteById(noteId)?.recurrenceRule ?: "NONE"
-                }
-                if (effectiveRule == "DAILY" || effectiveRule == "WEEKLY") {
-                    val repo = app?.container?.repository
-                    val note = repo?.getNoteById(noteId)
-                    if (note != null && !note.isDeleted) {
-                        val base = note.reminderAt ?: System.currentTimeMillis()
-                        val next = ReminderScheduler.nextRecurrenceMillis(base, effectiveRule)
-                        if (next != null) {
-                            repo.saveNote(note.copy(reminderAt = next, recurrenceRule = effectiveRule))
-                            ReminderScheduler.scheduleReminder(
-                                context = context,
-                                noteId = note.id,
-                                title = note.title,
-                                content = note.content,
-                                triggerAtMillis = next,
-                                recurrenceRule = effectiveRule,
-                            )
+                val isSnoozeFire = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_SNOOZE_FIRE, false)
+                if (!isSnoozeFire) {
+                    val effectiveRule = if (recurrenceRule != "NONE") {
+                        recurrenceRule
+                    } else {
+                        app?.container?.repository?.getNoteById(noteId)?.recurrenceRule ?: "NONE"
+                    }
+                    if (effectiveRule == "DAILY" || effectiveRule == "WEEKLY") {
+                        val repo = app?.container?.repository
+                        val note = repo?.getNoteById(noteId)
+                        if (note != null && !note.isDeleted) {
+                            val base = note.reminderAt ?: System.currentTimeMillis()
+                            val next = ReminderScheduler.nextRecurrenceMillis(base, effectiveRule)
+                            if (next != null) {
+                                repo.saveNote(note.copy(reminderAt = next, recurrenceRule = effectiveRule))
+                                ReminderScheduler.scheduleReminder(
+                                    context = context,
+                                    noteId = note.id,
+                                    title = note.title,
+                                    content = note.content,
+                                    triggerAtMillis = next,
+                                    recurrenceRule = effectiveRule,
+                                )
+                            }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                AppDiagnostics.log("Rappel", "Erreur notification rappel: ${e.message}", DiagLevel.ERROR)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    private fun postNotification(context: Context, id: Int, title: String, content: String) {
+    private fun postNotification(
+        context: Context,
+        id: Int,
+        title: String,
+        content: String,
+        snoozeNoteId: Long? = null,
+        snoozeLabel: String = "+10 min",
+    ) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -149,7 +180,7 @@ class ReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(content)
@@ -157,8 +188,23 @@ class ReminderReceiver : BroadcastReceiver() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
 
-        NotificationManagerCompat.from(context).notify(id, notification)
+        if (snoozeNoteId != null && snoozeNoteId > 0L) {
+            val snoozeIntent = Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderScheduler.ACTION_SNOOZE
+                putExtra(ReminderScheduler.EXTRA_NOTE_ID, snoozeNoteId)
+                putExtra(ReminderScheduler.EXTRA_TITLE, title)
+                putExtra(ReminderScheduler.EXTRA_CONTENT, content)
+            }
+            val snoozePi = PendingIntent.getBroadcast(
+                context,
+                snoozeNoteId.toInt() + 2_000_000,
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, snoozeLabel, snoozePi)
+        }
+
+        NotificationManagerCompat.from(context).notify(id, builder.build())
     }
 }

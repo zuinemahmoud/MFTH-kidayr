@@ -623,7 +623,7 @@ class VoiceManager(
                     private fun finishUtterance(utteranceId: String?, hadError: Boolean, errorCode: Int? = null) {
                         val genPrefix = utteranceId?.substringBefore(":")?.toIntOrNull()
                         if (genPrefix != null && genPrefix != speechGeneration.get()) {
-                            if (utteranceId != null) pendingUtteranceIds.remove(utteranceId)
+                            pendingUtteranceIds.remove(utteranceId)
                             return
                         }
                         if (utteranceId != null) {

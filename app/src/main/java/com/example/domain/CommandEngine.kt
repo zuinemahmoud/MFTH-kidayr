@@ -363,7 +363,12 @@ class CommandEngine(private val repository: MemoRepository) {
                 )
             }
             val summary = reminders.take(5).joinToString("\n") { note ->
-                "• ${note.title} — ${FrenchDateParser.formatFrenchDateTime(note.reminderAt ?: note.updatedAt)}"
+                val recSuffix = when (note.recurrenceRule.uppercase()) {
+                    "DAILY" -> if (useAr) " (يومياً)" else " (chaque jour)"
+                    "WEEKLY" -> if (useAr) " (أسبوعياً)" else " (chaque semaine)"
+                    else -> ""
+                }
+                "• ${note.title} — ${FrenchDateParser.formatFrenchDateTime(note.reminderAt ?: note.updatedAt)}$recSuffix"
             }
             return CommandReply(if (useAr) "إليك تذكيراتك القادمة:\n$summary" else "Voici tes prochains rappels :\n$summary")
         }

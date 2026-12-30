@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.MemoApplication
+import com.example.domain.AppDiagnostics
+import com.example.domain.DiagLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -16,17 +18,27 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 ReminderScheduler.ensureNotificationChannel(context)
-                val app = context.applicationContext as MemoApplication
+                val app = context.applicationContext as? MemoApplication ?: return@launch
                 val repo = app.container.repository
-                val futureNotes = repo.getFutureRemindersSync()
-                for (note in futureNotes) {
+                val now = System.currentTimeMillis()
+                val reminderNotes = repo.getAllNotesSync().filter { !it.isDeleted && it.reminderAt != null }
+                for (note in reminderNotes) {
                     val trigger = note.reminderAt ?: continue
+                    val targetTrigger = when {
+                        trigger > now -> trigger
+                        note.recurrenceRule == "DAILY" || note.recurrenceRule == "WEEKLY" -> {
+                            val next = ReminderScheduler.nextRecurrenceMillis(trigger, note.recurrenceRule) ?: continue
+                            repo.saveNote(note.copy(reminderAt = next))
+                            next
+                        }
+                        else -> continue
+                    }
                     ReminderScheduler.scheduleReminder(
                         context = context,
                         noteId = note.id,
                         title = note.title,
                         content = note.content,
-                        triggerAtMillis = trigger,
+                        triggerAtMillis = targetTrigger,
                         recurrenceRule = note.recurrenceRule,
                     )
                 }
@@ -48,6 +60,8 @@ class BootReceiver : BroadcastReceiver() {
                         prefs.ritualMinute,
                     )
                 }
+            } catch (e: Exception) {
+                AppDiagnostics.log("Boot", "Erreur replanification rappels: ${e.message}", DiagLevel.ERROR)
             } finally {
                 pendingResult.finish()
             }

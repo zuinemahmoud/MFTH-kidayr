@@ -12,13 +12,17 @@ import java.util.Calendar
 
 object ReminderScheduler {
     const val CHANNEL_ID = "memo_reminders"
+    const val ACTION_SNOOZE = "com.example.reminders.ACTION_SNOOZE"
     const val EXTRA_NOTE_ID = "note_id"
     const val EXTRA_TITLE = "title"
     const val EXTRA_CONTENT = "content"
     const val EXTRA_IS_EVENING_SUMMARY = "is_evening_summary"
     const val EXTRA_IS_DAILY_RITUAL = "is_daily_ritual"
+    const val EXTRA_IS_SNOOZE_FIRE = "is_snooze_fire"
     const val EXTRA_RECURRENCE_RULE = "recurrence_rule"
+    const val SNOOZE_DURATION_MS = 10L * 60L * 1000L
 
+    private const val SNOOZE_REQUEST_OFFSET = 1_000_000
     private const val EVENING_SUMMARY_REQUEST_CODE = 900_001
     private const val DAILY_RITUAL_REQUEST_CODE = 900_002
 
@@ -97,6 +101,43 @@ object ReminderScheduler {
         }
     }
 
+    fun scheduleSnooze(
+        context: Context,
+        noteId: Long,
+        title: String,
+        content: String,
+        delayMs: Long = SNOOZE_DURATION_MS,
+    ): Boolean {
+        val triggerAtMillis = System.currentTimeMillis() + delayMs
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            putExtra(EXTRA_NOTE_ID, noteId)
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_CONTENT, content)
+            putExtra(EXTRA_IS_EVENING_SUMMARY, false)
+            putExtra(EXTRA_IS_DAILY_RITUAL, false)
+            putExtra(EXTRA_IS_SNOOZE_FIRE, true)
+            putExtra(EXTRA_RECURRENCE_RULE, "NONE")
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            noteId.toInt() + SNOOZE_REQUEST_OFFSET,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return try {
+            if (canScheduleExactAlarms(context)) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            }
+            true
+        } catch (_: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            false
+        }
+    }
+
     fun cancelReminder(context: Context, noteId: Long) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(context, ReminderReceiver::class.java)
@@ -109,6 +150,16 @@ object ReminderScheduler {
         if (pi != null) {
             alarmManager.cancel(pi)
             pi.cancel()
+        }
+        val snoozePi = PendingIntent.getBroadcast(
+            context,
+            noteId.toInt() + SNOOZE_REQUEST_OFFSET,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (snoozePi != null) {
+            alarmManager.cancel(snoozePi)
+            snoozePi.cancel()
         }
     }
 
