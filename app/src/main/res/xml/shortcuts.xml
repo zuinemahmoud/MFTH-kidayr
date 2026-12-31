@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_live"
+        android:shortcutDisabledMessage="@string/shortcut_live_long"
+        android:shortcutId="live_voice_mode"
+        android:shortcutLongLabel="@string/shortcut_live_long"
+        android:shortcutShortLabel="@string/shortcut_live_short">
+        <intent
+            android:action="com.aistudio.memo.action.OPEN_LIVE"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.memo.qrxvkt" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_dictate"
+        android:shortcutDisabledMessage="@string/shortcut_dictate_long"
+        android:shortcutId="quick_voice_dictation"
+        android:shortcutLongLabel="@string/shortcut_dictate_long"
+        android:shortcutShortLabel="@string/shortcut_dictate_short">
+        <intent
+            android:action="com.aistudio.memo.action.QUICK_DICTATION"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.memo.qrxvkt" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_note"
+        android:shortcutDisabledMessage="@string/shortcut_note_long"
+        android:shortcutId="quick_new_note"
+        android:shortcutLongLabel="@string/shortcut_note_long"
+        android:shortcutShortLabel="@string/shortcut_note_short">
+        <intent
+            android:action="com.aistudio.memo.action.NEW_NOTE"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.memo.qrxvkt" />
+    </shortcut>
+</shortcuts>

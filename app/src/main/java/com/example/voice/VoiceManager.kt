@@ -28,6 +28,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class SttErrorKind {
@@ -144,6 +145,7 @@ class VoiceManager(
     private val pendingUtteranceIds = ConcurrentHashMap.newKeySet<String>()
     private val speechGeneration = AtomicInteger(0)
     private val listenSessionSeq = AtomicInteger(0)
+    private val isCheckingAllSttPacks = AtomicBoolean(false)
     @Volatile private var isReleased: Boolean = false
     private var lastListenStartMs: Long = 0L
     private var retriedNativeFallback: Boolean = false
@@ -158,6 +160,7 @@ class VoiceManager(
     var onSpeakingFinished: (() -> Unit)? = null
     var onBargeInDetected: (() -> Unit)? = null
     var onSttError: ((SttErrorKind, Int, String) -> Unit)? = null
+    var onPartialSpeechHeard: (() -> Unit)? = null
 
     fun isTtsUsable(): Boolean = ttsEnabled && _uiState.value.ttsReady && textToSpeech != null
 
@@ -201,9 +204,12 @@ class VoiceManager(
 
     fun setLanguage(lang: String) {
         val next = if (lang.lowercase().startsWith("ar")) "ar" else "fr"
-        if (next == currentLang && _uiState.value.ttsReady) return
+        val langChanged = next != currentLang
+        if (!langChanged && _uiState.value.ttsReady) return
         currentLang = next
-        checkOnDeviceSpeechSupport(currentLang)
+        if (langChanged || !isCheckingAllSttPacks.get()) {
+            checkOnDeviceSpeechSupport(currentLang)
+        }
         if (_uiState.value.ttsReady && textToSpeech != null) {
             applyBestVoiceForLanguage(currentLang)
         } else {
@@ -275,18 +281,45 @@ class VoiceManager(
     }
 
     fun checkAllSttPacks() {
-        listOf("fr" to "fr-FR", "ar" to "ar-SA", "en" to "en-US").forEach { (lang, locale) ->
-            checkSingleSttPack(lang, locale)
+        if (!isCheckingAllSttPacks.compareAndSet(false, true)) return
+        val queue = ArrayDeque(listOf("fr" to "fr-FR", "ar" to "ar-SA", "en" to "en-US"))
+        checkNextSttPack(queue)
+    }
+
+    private fun checkNextSttPack(queue: ArrayDeque<Pair<String, String>>) {
+        if (isReleased || queue.isEmpty()) {
+            isCheckingAllSttPacks.set(false)
+            return
+        }
+        val (langCode, localeStr) = queue.removeFirst()
+        checkSingleSttPack(langCode, localeStr) {
+            checkNextSttPack(queue)
         }
     }
 
-    private fun checkSingleSttPack(langCode: String, localeStr: String) {
+    private fun checkSingleSttPack(
+        langCode: String,
+        localeStr: String,
+        onComplete: () -> Unit = {},
+    ) {
+        if (isReleased) {
+            onComplete()
+            return
+        }
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
             updatePackItem(langCode, OfflinePackStatus.UNAVAILABLE_ON_DEVICE)
+            if (langCode == currentLang) {
+                _uiState.update { it.copy(frenchPackStatus = OfflinePackStatus.UNAVAILABLE_ON_DEVICE) }
+            }
+            onComplete()
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             updatePackItem(langCode, OfflinePackStatus.UNKNOWN_LEGACY_API)
+            if (langCode == currentLang) {
+                _uiState.update { it.copy(frenchPackStatus = OfflinePackStatus.UNKNOWN_LEGACY_API) }
+            }
+            onComplete()
             return
         }
         runOnMain {
@@ -317,17 +350,30 @@ class VoiceManager(
                             if (langCode == currentLang) {
                                 _uiState.update { it.copy(frenchPackStatus = status) }
                             }
-                            runOnMain { runCatching { checker.destroy() } }
+                            runOnMain {
+                                runCatching { checker.destroy() }
+                                onComplete()
+                            }
                         }
 
                         override fun onError(error: Int) {
                             updatePackItem(langCode, OfflinePackStatus.UNKNOWN_LEGACY_API)
-                            runOnMain { runCatching { checker.destroy() } }
+                            if (langCode == currentLang) {
+                                _uiState.update { it.copy(frenchPackStatus = OfflinePackStatus.UNKNOWN_LEGACY_API) }
+                            }
+                            runOnMain {
+                                runCatching { checker.destroy() }
+                                onComplete()
+                            }
                         }
                     },
                 )
             } catch (_: Exception) {
                 updatePackItem(langCode, OfflinePackStatus.UNKNOWN_LEGACY_API)
+                if (langCode == currentLang) {
+                    _uiState.update { it.copy(frenchPackStatus = OfflinePackStatus.UNKNOWN_LEGACY_API) }
+                }
+                onComplete()
             }
         }
     }
@@ -651,6 +697,23 @@ class VoiceManager(
 
                     override fun onDone(utteranceId: String?) {
                         finishUtterance(utteranceId, hadError = false)
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        val genPrefix = utteranceId?.substringBefore(":")?.toIntOrNull()
+                        if (genPrefix != null && genPrefix != speechGeneration.get()) {
+                            pendingUtteranceIds.remove(utteranceId)
+                            return
+                        }
+                        if (utteranceId != null) {
+                            pendingUtteranceIds.remove(utteranceId)
+                        } else {
+                            pendingUtteranceIds.clear()
+                        }
+                        if (pendingUtteranceIds.isEmpty() && !isReleased) {
+                            stopBargeInMonitor(waitBriefly = false)
+                            _uiState.update { it.copy(isSpeaking = false) }
+                        }
                     }
 
                     @Deprecated("Deprecated in Java")
@@ -982,6 +1045,7 @@ class VoiceManager(
                             ?.firstOrNull()
                             .orEmpty()
                         if (partial.isNotEmpty()) {
+                            onPartialSpeechHeard?.invoke()
                             _uiState.update { it.copy(partialTranscript = partial) }
                         }
                     }
@@ -994,10 +1058,10 @@ class VoiceManager(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeStr)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    // Comfortable pause timings so the user isn't cut off mid-sentence
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1500L else 1800L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1100L else 1300L)
+                    // Comfortable pause timings so the user isn't cut off mid-thought
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, if (liveModeActive) 2200L else 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 2400L else 1800L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1700L else 1300L)
                     if (useOnDevice) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
@@ -1041,29 +1105,41 @@ class VoiceManager(
     }
 
     fun speak(text: String) {
-        if (!ttsEnabled || !_uiState.value.ttsReady) return
+        if (!ttsEnabled || !_uiState.value.ttsReady) {
+            if (!isReleased) onSpeakingFinished?.invoke()
+            return
+        }
         if (_uiState.value.isListening) stopListening()
 
-        val tts = textToSpeech ?: return
+        val tts = textToSpeech ?: run {
+            if (!isReleased) onSpeakingFinished?.invoke()
+            return
+        }
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
         }
         val cleanText = text
-            .replace(Regex("[*_`#]+"), "")
+            .replace(MARKDOWN_STRIP_REGEX, "")
             .replace("•", "")
             .replace("\n", ". ")
             .trim()
-        if (cleanText.isEmpty()) return
+        if (cleanText.isEmpty()) {
+            if (!isReleased) onSpeakingFinished?.invoke()
+            return
+        }
         val gen = speechGeneration.incrementAndGet()
         pendingUtteranceIds.clear()
         val id = "$gen:${UUID.randomUUID()}"
         pendingUtteranceIds.add(id)
         _uiState.update { it.copy(isSpeaking = true) }
-        val res = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, id)
+        val res = runCatching { tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, id) }
+            .getOrElse { TextToSpeech.ERROR }
         if (res != TextToSpeech.SUCCESS) {
             pendingUtteranceIds.remove(id)
             if (pendingUtteranceIds.isEmpty()) {
+                stopBargeInMonitor(waitBriefly = false)
                 _uiState.update { it.copy(isSpeaking = false) }
+                if (!isReleased) onSpeakingFinished?.invoke()
             }
         }
     }
@@ -1077,7 +1153,7 @@ class VoiceManager(
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
         }
         val cleanText = sentence
-            .replace(Regex("[*_`#]+"), "")
+            .replace(MARKDOWN_STRIP_REGEX, "")
             .replace("•", "")
             .replace("\n", " ")
             .trim()
@@ -1086,11 +1162,14 @@ class VoiceManager(
         val id = "$gen:${UUID.randomUUID()}"
         pendingUtteranceIds.add(id)
         _uiState.update { it.copy(isSpeaking = true) }
-        val res = tts.speak(cleanText, TextToSpeech.QUEUE_ADD, params, id)
+        val res = runCatching { tts.speak(cleanText, TextToSpeech.QUEUE_ADD, params, id) }
+            .getOrElse { TextToSpeech.ERROR }
         if (res != TextToSpeech.SUCCESS) {
             pendingUtteranceIds.remove(id)
             if (pendingUtteranceIds.isEmpty()) {
+                stopBargeInMonitor(waitBriefly = false)
                 _uiState.update { it.copy(isSpeaking = false) }
+                if (!isReleased) onSpeakingFinished?.invoke()
             }
         }
     }
@@ -1115,5 +1194,9 @@ class VoiceManager(
         runCatching { textToSpeech?.shutdown() }
         textToSpeech = null
         executor.shutdown()
+    }
+
+    companion object {
+        private val MARKDOWN_STRIP_REGEX = Regex("[*_`#]+")
     }
 }

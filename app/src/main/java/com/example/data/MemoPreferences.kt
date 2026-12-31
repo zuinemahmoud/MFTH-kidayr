@@ -35,10 +35,30 @@ enum class SttEngineMode(val labelFr: String, val labelAr: String) {
     VOSK("Vosk Hors ligne", "Vosk دون إنترنت"),
 }
 
-enum class SaveBehavior(val labelFr: String, val subtitleFr: String) {
-    ASK("Me demander", "Propose de garder avant d’enregistrer"),
-    AUTO("Enregistrer seul", "Sauvegarde automatiquement ce qui est utile"),
-    NEVER("Jamais seul", "Uniquement sur commande explicite"),
+enum class SaveBehavior(
+    val labelFr: String,
+    val subtitleFr: String,
+    val labelAr: String,
+    val subtitleAr: String,
+) {
+    ASK(
+        labelFr = "Me demander",
+        subtitleFr = "Propose de garder avant d’enregistrer",
+        labelAr = "اسألني أولاً",
+        subtitleAr = "يقترح الحفظ قبل تسجيل الملاحظة",
+    ),
+    AUTO(
+        labelFr = "Enregistrer seul",
+        subtitleFr = "Sauvegarde automatiquement ce qui est utile",
+        labelAr = "حفظ تلقائي",
+        subtitleAr = "يحفظ المعلومات المهمة تلقائياً",
+    ),
+    NEVER(
+        labelFr = "Jamais seul",
+        subtitleFr = "Uniquement sur commande explicite",
+        labelAr = "يدوياً فقط",
+        subtitleAr = "يحفظ فقط عند طلبك الصريح",
+    ),
 }
 
 enum class CompanionMood(val labelFr: String, val labelAr: String, val statusFr: String, val statusAr: String, val promptHintFr: String, val promptHintAr: String) {

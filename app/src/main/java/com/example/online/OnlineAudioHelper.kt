@@ -1,6 +1,7 @@
 package com.example.online
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
@@ -11,11 +12,13 @@ class OnlineAudioHelper(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var currentAudioFile: File? = null
 
+    @Synchronized
     fun startRecording(): File? {
-        stopRecording()
+        cancelRecording()
+        var targetFile: File? = null
         return runCatching {
-            val file = File(context.cacheDir, "stt_capture.m4a")
-            if (file.exists()) file.delete()
+            val file = File(context.cacheDir, "stt_capture_${System.currentTimeMillis()}.m4a")
+            targetFile = file
             val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
             } else {
@@ -35,24 +38,54 @@ class OnlineAudioHelper(private val context: Context) {
             mediaRecorder = recorder
             currentAudioFile = file
             file
+        }.onFailure {
+            runCatching { mediaRecorder?.release() }
+            mediaRecorder = null
+            currentAudioFile = null
+            runCatching { targetFile?.delete() }
         }.getOrNull()
     }
 
+    @Synchronized
     fun stopRecording(): File? {
         val file = currentAudioFile
         runCatching {
             mediaRecorder?.stop()
+        }
+        runCatching {
             mediaRecorder?.release()
         }
         mediaRecorder = null
         currentAudioFile = null
-        return if (file != null && file.exists() && file.length() > 0L) file else null
+        return if (file != null && file.exists() && file.length() > 0L) {
+            file
+        } else {
+            runCatching { file?.delete() }
+            null
+        }
     }
 
+    @Synchronized
+    fun cancelRecording() {
+        val file = currentAudioFile
+        runCatching { mediaRecorder?.stop() }
+        runCatching { mediaRecorder?.release() }
+        mediaRecorder = null
+        currentAudioFile = null
+        runCatching { file?.delete() }
+    }
+
+    @Synchronized
     fun playAudioFile(file: File, onFinished: () -> Unit = {}) {
         stopPlayback()
         runCatching {
             mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     stopPlayback()
@@ -66,19 +99,26 @@ class OnlineAudioHelper(private val context: Context) {
                 prepare()
                 start()
             }
-        }.onFailure { onFinished() }
+        }.onFailure {
+            stopPlayback()
+            onFinished()
+        }
     }
 
+    @Synchronized
     fun stopPlayback() {
         runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.stop()
+            }
         }
+        runCatching { mediaPlayer?.release() }
         mediaPlayer = null
     }
 
+    @Synchronized
     fun release() {
-        stopRecording()
+        cancelRecording()
         stopPlayback()
     }
 }

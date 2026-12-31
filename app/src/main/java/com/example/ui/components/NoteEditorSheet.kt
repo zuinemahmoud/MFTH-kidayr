@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
@@ -77,6 +78,8 @@ import java.util.Calendar
 fun NoteEditorSheet(
     note: MemoNoteEntity?,
     categories: List<CustomCategoryEntity>,
+    isArabic: Boolean = false,
+    assistantName: String = "Mémo",
     onDismiss: () -> Unit,
     onSave: (
         id: Long,
@@ -92,6 +95,7 @@ fun NoteEditorSheet(
     ) -> Unit,
     onRequestDelete: (MemoNoteEntity) -> Unit,
     onShareNote: ((String) -> Unit)? = null,
+    onDiscussNote: ((MemoNoteEntity) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
@@ -130,10 +134,29 @@ fun NoteEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (note == null) "Nouvelle fiche" else "Modifier la fiche",
+                    text = if (isArabic) {
+                        if (note == null) "ملاحظة جديدة" else "تعديل الملاحظة"
+                    } else {
+                        if (note == null) "Nouvelle fiche" else "Modifier la fiche"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (note != null && onDiscussNote != null) {
+                        IconButton(
+                            onClick = {
+                                onDismiss()
+                                onDiscussNote(note)
+                            },
+                            modifier = Modifier.testTag("editor_discuss_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Forum,
+                                contentDescription = if (isArabic) "مناقشة مع $assistantName" else "Parler avec $assistantName",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                     if (onShareNote != null && (title.isNotBlank() || content.isNotBlank())) {
                         IconButton(
                             onClick = {
@@ -146,7 +169,7 @@ fun NoteEditorSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
-                                contentDescription = "Partager",
+                                contentDescription = if (isArabic) "مشاركة" else "Partager",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -158,13 +181,13 @@ fun NoteEditorSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = "Mettre à la corbeille",
+                                contentDescription = if (isArabic) "نقل إلى المهملات" else "Mettre à la corbeille",
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Fermer")
+                        Icon(Icons.Filled.Close, contentDescription = if (isArabic) "إغلاق" else "Fermer")
                     }
                 }
             }
@@ -172,7 +195,7 @@ fun NoteEditorSheet(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Titre") },
+                label = { Text(if (isArabic) "العنوان" else "Titre") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -184,7 +207,7 @@ fun NoteEditorSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Contenu", style = MaterialTheme.typography.labelLarge)
+                Text(if (isArabic) "المحتوى" else "Contenu", style = MaterialTheme.typography.labelLarge)
                 FilterChip(
                     selected = checklistMode,
                     onClick = {
@@ -196,7 +219,7 @@ fun NoteEditorSheet(
                     leadingIcon = {
                         Icon(Icons.Filled.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
-                    label = { Text("Liste à cocher") },
+                    label = { Text(if (isArabic) "قائمة مهام" else "Liste à cocher") },
                     modifier = Modifier.testTag("editor_checklist_toggle"),
                 )
             }
@@ -222,7 +245,11 @@ fun NoteEditorSheet(
                                 ) {
                                     Icon(
                                         imageVector = if (item.isChecked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                                        contentDescription = if (item.isChecked) "Décocher" else "Cocher",
+                                        contentDescription = if (item.isChecked) {
+                                            if (isArabic) "إلغاء التحديد" else "Décocher"
+                                        } else {
+                                            if (isArabic) "تحديد" else "Cocher"
+                                        },
                                         tint = if (item.isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -238,7 +265,7 @@ fun NoteEditorSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Retirer",
+                                        contentDescription = if (isArabic) "إزالة" else "Retirer",
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -253,7 +280,7 @@ fun NoteEditorSheet(
                         OutlinedTextField(
                             value = newChecklistItem,
                             onValueChange = { newChecklistItem = it },
-                            placeholder = { Text("Ajouter un élément…") },
+                            placeholder = { Text(if (isArabic) "أضف عنصراً…" else "Ajouter un élément…") },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -271,7 +298,7 @@ fun NoteEditorSheet(
                                 .height(48.dp)
                                 .testTag("editor_checklist_add_button"),
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Ajouter")
+                            Icon(Icons.Filled.Add, contentDescription = if (isArabic) "إضافة" else "Ajouter")
                         }
                     }
                 }
@@ -279,7 +306,7 @@ fun NoteEditorSheet(
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    label = { Text("Contenu du mémo") },
+                    label = { Text(if (isArabic) "محتوى الملاحظة" else "Contenu du mémo") },
                     minLines = 3,
                     maxLines = 8,
                     modifier = Modifier
@@ -288,7 +315,7 @@ fun NoteEditorSheet(
                 )
             }
 
-            Text("Catégorie", style = MaterialTheme.typography.labelLarge)
+            Text(if (isArabic) "التصنيف" else "Catégorie", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -305,7 +332,7 @@ fun NoteEditorSheet(
                 }
             }
 
-            Text("Couleur du post-it", style = MaterialTheme.typography.labelLarge)
+            Text(if (isArabic) "لون البطاقة" else "Couleur du post-it", style = MaterialTheme.typography.labelLarge)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -342,8 +369,8 @@ fun NoteEditorSheet(
             OutlinedTextField(
                 value = tags,
                 onValueChange = { tags = it },
-                label = { Text("Tags (séparés par des virgules)") },
-                placeholder = { Text("urgent, idée, famille") },
+                label = { Text(if (isArabic) "الوسوم (مفصولة بفاصلة)" else "Tags (séparés par des virgules)") },
+                placeholder = { Text(if (isArabic) "عاجل، فكرة، عائلة" else "urgent, idée, famille") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -372,9 +399,10 @@ fun NoteEditorSheet(
                             tint = if (reminderAt != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Column {
-                            Text("Rappel", style = MaterialTheme.typography.titleSmall)
+                            Text(if (isArabic) "تذكير" else "Rappel", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = reminderAt?.let { FrenchDateParser.formatShortDate(it) } ?: "Aucun rappel programmé",
+                                text = reminderAt?.let { FrenchDateParser.formatShortDate(it) }
+                                    ?: if (isArabic) "لا يوجد تذكير مبرمج" else "Aucun rappel programmé",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -383,7 +411,7 @@ fun NoteEditorSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (reminderAt != null) {
                             TextButton(onClick = { reminderAt = null }) {
-                                Text("Retirer")
+                                Text(if (isArabic) "إزالة" else "Retirer")
                             }
                         }
                         OutlinedButton(
@@ -416,13 +444,24 @@ fun NoteEditorSheet(
                             },
                             modifier = Modifier.testTag("editor_reminder_button"),
                         ) {
-                            Text(if (reminderAt == null) "Choisir" else "Changer")
+                            Text(
+                                if (isArabic) {
+                                    if (reminderAt == null) "اختيار" else "تغيير"
+                                } else {
+                                    if (reminderAt == null) "Choisir" else "Changer"
+                                }
+                            )
                         }
                     }
                 }
             }
 
             if (reminderAt != null) {
+                val recOptions = if (isArabic) {
+                    listOf("NONE" to "مرة واحدة", "DAILY" to "يومياً", "WEEKLY" to "أسبوعياً")
+                } else {
+                    listOf("NONE" to "Une fois", "DAILY" to "Chaque jour", "WEEKLY" to "Chaque semaine")
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -434,7 +473,7 @@ fun NoteEditorSheet(
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    listOf("NONE" to "Une fois", "DAILY" to "Chaque jour", "WEEKLY" to "Chaque semaine").forEach { (key, label) ->
+                    recOptions.forEach { (key, label) ->
                         FilterChip(
                             selected = recurrenceRule == key,
                             onClick = { recurrenceRule = key },
@@ -465,7 +504,7 @@ fun NoteEditorSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Épingler", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (isArabic) "تثبيت" else "Épingler", style = MaterialTheme.typography.bodyMedium)
                         }
                         Switch(checked = isPinned, onCheckedChange = { isPinned = it })
                     }
@@ -485,7 +524,7 @@ fun NoteEditorSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Privée", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (isArabic) "خاصة" else "Privée", style = MaterialTheme.typography.bodyMedium)
                         }
                         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
                     }
@@ -494,7 +533,11 @@ fun NoteEditorSheet(
 
             if (isPrivate) {
                 Text(
-                    text = "Cette fiche est marquée privée : elle ne sera jamais envoyée à un service en ligne.",
+                    text = if (isArabic) {
+                        "هذه الملاحظة خاصة: لن يتم إرسالها أبداً إلى أي خدمة عبر الإنترنت."
+                    } else {
+                        "Cette fiche est marquée privée : elle ne sera jamais envoyée à un service en ligne."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.secondary,
                 )
@@ -524,7 +567,10 @@ fun NoteEditorSheet(
                     .height(52.dp)
                     .testTag("editor_save_button"),
             ) {
-                Text("Enregistrer la fiche", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (isArabic) "حفظ الملاحظة" else "Enregistrer la fiche",
+                    style = MaterialTheme.typography.titleSmall,
+                )
             }
         }
     }
@@ -532,8 +578,16 @@ fun NoteEditorSheet(
     if (showDeleteConfirm && note != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Mettre à la corbeille ?") },
-            text = { Text("La fiche « ${note.title} » sera déplacée dans la corbeille. Tu pourras la restaurer plus tard.") },
+            title = { Text(if (isArabic) "نقل إلى المهملات؟" else "Mettre à la corbeille ?") },
+            text = {
+                Text(
+                    if (isArabic) {
+                        "سيتم نقل « ${note.title} » إلى سلة المهملات ويمكنك استعادتها لاحقاً."
+                    } else {
+                        "La fiche « ${note.title} » sera déplacée dans la corbeille. Tu pourras la restaurer plus tard."
+                    }
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -544,12 +598,12 @@ fun NoteEditorSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_trash_button"),
                 ) {
-                    Text("Mettre à la corbeille")
+                    Text(if (isArabic) "نقل إلى المهملات" else "Mettre à la corbeille")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Annuler")
+                    Text(if (isArabic) "إلغاء" else "Annuler")
                 }
             },
         )

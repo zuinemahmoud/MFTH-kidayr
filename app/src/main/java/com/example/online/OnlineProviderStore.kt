@@ -11,9 +11,9 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-enum class ProviderType(val labelFr: String) {
-    OPENAI_COMPATIBLE("Compatible OpenAI"),
-    GEMINI("API Gemini"),
+enum class ProviderType(val labelFr: String, val labelAr: String) {
+    OPENAI_COMPATIBLE("Compatible OpenAI", "متوافق مع OpenAI"),
+    GEMINI("API Gemini", "واجهة Gemini"),
 }
 
 data class OnlineProviderConfig(
@@ -27,9 +27,16 @@ data class OnlineProviderConfig(
     val ttsModelName: String = "", // Optional user-entered TTS model
     val sttModelName: String = "", // Optional user-entered STT model
 ) {
-    fun maskedKey(): String =
-        if (apiKey.length <= 6) if (apiKey.isEmpty()) "Aucune clé" else "••••"
-        else "••••${apiKey.takeLast(4)}"
+    fun maskedKey(isArabic: Boolean = false): String =
+        if (apiKey.length <= 6) {
+            if (apiKey.isEmpty()) {
+                if (isArabic) "بدون مفتاح" else "Aucune clé"
+            } else {
+                "••••"
+            }
+        } else {
+            "••••${apiKey.takeLast(4)}"
+        }
 }
 
 class OnlineProviderStore(context: Context) {

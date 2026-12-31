@@ -53,6 +53,7 @@ fun OnlineSettingsSection(
     onlineTtsEnabled: Boolean,
     onlineSttEnabled: Boolean,
     providers: List<OnlineProviderConfig>,
+    isArabic: Boolean = false,
     onOnlineModeChange: (Boolean) -> Unit,
     onOnlineTtsChange: (Boolean) -> Unit,
     onOnlineSttChange: (Boolean) -> Unit,
@@ -86,7 +87,10 @@ fun OnlineSettingsSection(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(text = "Mode en ligne (optionnel)", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = if (isArabic) "الوضع المتصل بالإنترنت (اختياري)" else "Mode en ligne (optionnel)",
+                    style = MaterialTheme.typography.titleLarge,
+                )
             }
 
             // Privacy guarantee banner
@@ -107,7 +111,11 @@ fun OnlineSettingsSection(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "Désactivé par défaut. Clés chiffrées avec Android Keystore. Les fiches privées et leurs échanges ne sont jamais envoyés.",
+                        text = if (isArabic) {
+                            "معطّل افتراضياً. المفاتيح مشفّرة عبر Android Keystore. الملاحظات الخاصة لا تُرسل أبداً."
+                        } else {
+                            "Désactivé par défaut. Clés chiffrées avec Android Keystore. Les fiches privées et leurs échanges ne sont jamais envoyés."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -120,9 +128,16 @@ fun OnlineSettingsSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Activer les API en ligne", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Fallback automatique vers l’API suivante puis le modèle local",
+                        if (isArabic) "تفعيل واجهات الذكاء عبر الإنترنت" else "Activer les API en ligne",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "انتقال تلقائي إلى المزوّد التالي ثم إلى النموذج المحلي"
+                        } else {
+                            "Fallback automatique vers l’API suivante puis le modèle local"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -141,9 +156,16 @@ fun OnlineSettingsSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("TTS en ligne (optionnel)", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Retour automatique au TTS local si indisponible",
+                            if (isArabic) "النطق عبر الإنترنت (اختياري)" else "TTS en ligne (optionnel)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "رجوع تلقائي إلى النطق المحلي عند تعذّر الاتصال"
+                            } else {
+                                "Retour automatique au TTS local si indisponible"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -156,9 +178,16 @@ fun OnlineSettingsSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("STT en ligne (optionnel)", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Retour automatique à la dictée locale si indisponible",
+                            if (isArabic) "التعرف الصوتي عبر الإنترنت (اختياري)" else "STT en ligne (optionnel)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "رجوع تلقائي إلى الإملاء المحلي عند انقطاع الشبكة"
+                            } else {
+                                "Retour automatique à la dictée locale si indisponible"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -174,20 +203,27 @@ fun OnlineSettingsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Fournisseurs (ordre de priorité)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (isArabic) "المزوّدون (حسب الأولوية)" else "Fournisseurs (ordre de priorité)",
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 OutlinedButton(
                     onClick = { showAddDialog = true },
                     modifier = Modifier.testTag("add_provider_button"),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Ajouter")
+                    Text(if (isArabic) "إضافة" else "Ajouter")
                 }
             }
 
             if (providers.isEmpty()) {
                 Text(
-                    text = "Aucun fournisseur configuré. Ajoute une API compatible OpenAI ou Gemini.",
+                    text = if (isArabic) {
+                        "لا يوجد مزوّد مضاف. أضف واجهة Gemini أو OpenAI متوافقة."
+                    } else {
+                        "Aucun fournisseur configuré. Ajoute une API compatible OpenAI ou Gemini."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -216,7 +252,7 @@ fun OnlineSettingsSection(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        text = "${provider.type.labelFr} · ${provider.modelName} · ${provider.maskedKey()}",
+                                        text = "${if (isArabic) provider.type.labelAr else provider.type.labelFr} · ${provider.modelName} · ${provider.maskedKey(isArabic)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -235,21 +271,30 @@ fun OnlineSettingsSection(
                                     onClick = { onMoveProviderUp(provider.id) },
                                     enabled = index > 0,
                                 ) {
-                                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Monter la priorité")
+                                    Icon(
+                                        Icons.Filled.ArrowUpward,
+                                        contentDescription = if (isArabic) "رفع الأولوية" else "Monter la priorité",
+                                    )
                                 }
                                 IconButton(
                                     onClick = { onMoveProviderDown(provider.id) },
                                     enabled = index < providers.lastIndex,
                                 ) {
-                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Descendre la priorité")
+                                    Icon(
+                                        Icons.Filled.ArrowDownward,
+                                        contentDescription = if (isArabic) "خفض الأولوية" else "Descendre la priorité",
+                                    )
                                 }
                                 IconButton(onClick = { editingProvider = provider }) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Modifier ${provider.name}")
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        contentDescription = if (isArabic) "تعديل ${provider.name}" else "Modifier ${provider.name}",
+                                    )
                                 }
                                 IconButton(onClick = { onDeleteProvider(provider.id) }) {
                                     Icon(
                                         Icons.Filled.DeleteOutline,
-                                        contentDescription = "Supprimer ${provider.name}",
+                                        contentDescription = if (isArabic) "حذف ${provider.name}" else "Supprimer ${provider.name}",
                                         tint = MaterialTheme.colorScheme.error,
                                     )
                                 }
@@ -264,6 +309,7 @@ fun OnlineSettingsSection(
     if (showAddDialog || editingProvider != null) {
         ProviderEditorDialog(
             existing = editingProvider,
+            isArabic = isArabic,
             onDismiss = {
                 showAddDialog = false
                 editingProvider = null
@@ -280,6 +326,7 @@ fun OnlineSettingsSection(
 @Composable
 private fun ProviderEditorDialog(
     existing: OnlineProviderConfig?,
+    isArabic: Boolean,
     onDismiss: () -> Unit,
     onSave: (OnlineProviderConfig) -> Unit,
 ) {
@@ -301,7 +348,15 @@ private fun ProviderEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Ajouter un fournisseur" else "Modifier le fournisseur") },
+        title = {
+            Text(
+                if (isArabic) {
+                    if (existing == null) "إضافة مزوّد" else "تعديل المزوّد"
+                } else {
+                    if (existing == null) "Ajouter un fournisseur" else "Modifier le fournisseur"
+                }
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -319,22 +374,30 @@ private fun ProviderEditorDialog(
                                     baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                 }
                             },
-                            label = { Text(t.labelFr) },
+                            label = { Text(if (isArabic) t.labelAr else t.labelFr) },
                         )
                     }
                 }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nom affiché") },
-                    placeholder = { Text(if (type == ProviderType.GEMINI) "Mon Gemini" else "OpenRouter / Mistral…") },
+                    label = { Text(if (isArabic) "الاسم المعروض" else "Nom affiché") },
+                    placeholder = {
+                        Text(
+                            if (isArabic) {
+                                if (type == ProviderType.GEMINI) "Gemini الخاص بي" else "OpenRouter / Mistral…"
+                            } else {
+                                if (type == ProviderType.GEMINI) "Mon Gemini" else "OpenRouter / Mistral…"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    label = { Text("URL de base HTTPS") },
+                    label = { Text(if (isArabic) "رابط HTTPS الأساسي" else "URL de base HTTPS") },
                     placeholder = {
                         Text(
                             if (type == ProviderType.GEMINI) "https://generativelanguage.googleapis.com/v1beta"
@@ -347,15 +410,15 @@ private fun ProviderEditorDialog(
                 OutlinedTextField(
                     value = modelName,
                     onValueChange = { modelName = it },
-                    label = { Text("Nom du modèle (obligatoire)") },
-                    placeholder = { Text("Saisis le nom exact du modèle") },
+                    label = { Text(if (isArabic) "اسم النموذج (إلزامي)" else "Nom du modèle (obligatoire)") },
+                    placeholder = { Text(if (isArabic) "أدخل الاسم الدقيق للنموذج" else "Saisis le nom exact du modèle") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text("Clé API (chiffrée via Keystore)") },
+                    label = { Text(if (isArabic) "مفتاح API (مشفر عبر Keystore)" else "Clé API (chiffrée via Keystore)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -363,14 +426,14 @@ private fun ProviderEditorDialog(
                 OutlinedTextField(
                     value = ttsModel,
                     onValueChange = { ttsModel = it },
-                    label = { Text("Modèle TTS en ligne (optionnel)") },
+                    label = { Text(if (isArabic) "نموذج النطق عبر الإنترنت (اختياري)" else "Modèle TTS en ligne (optionnel)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = sttModel,
                     onValueChange = { sttModel = it },
-                    label = { Text("Modèle STT en ligne (optionnel)") },
+                    label = { Text(if (isArabic) "نموذج التحويل الصوتي عبر الإنترنت (اختياري)" else "Modèle STT en ligne (optionnel)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -382,7 +445,7 @@ private fun ProviderEditorDialog(
                     onSave(
                         OnlineProviderConfig(
                             id = existing?.id ?: UUID.randomUUID().toString(),
-                            name = name.trim().ifEmpty { type.labelFr },
+                            name = name.trim().ifEmpty { if (isArabic) type.labelAr else type.labelFr },
                             type = type,
                             baseUrl = baseUrl.trim(),
                             modelName = modelName.trim(),
@@ -395,11 +458,11 @@ private fun ProviderEditorDialog(
                 },
                 enabled = name.isNotBlank() && modelName.isNotBlank() && apiKey.isNotBlank() && baseUrl.startsWith("https://"),
             ) {
-                Text("Enregistrer")
+                Text(if (isArabic) "حفظ" else "Enregistrer")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annuler") }
+            TextButton(onClick = onDismiss) { Text(if (isArabic) "إلغاء" else "Annuler") }
         },
     )
 }

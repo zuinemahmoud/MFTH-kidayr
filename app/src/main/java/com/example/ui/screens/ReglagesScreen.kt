@@ -648,19 +648,30 @@ fun ReglagesScreen(
             onDownloadCustomUrl = onDownloadCustomUrl,
             onPauseDownload = onPauseDownload,
             onCancelDownload = onCancelDownload,
+            isArabic = isArabic,
         )
 
         // 3. Journal & Comportement
-        SettingsSectionCard(title = "Journal et mémoire", icon = Icons.Filled.History) {
+        SettingsSectionCard(
+            title = if (isArabic) "السجل والذاكرة" else "Journal et mémoire",
+            icon = Icons.Filled.History,
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Enregistrer le journal", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Garde chaque échange avec la date et l’heure",
+                        if (isArabic) "حفظ سجل المحادثات" else "Enregistrer le journal",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "يحفظ كل تبادل مع التاريخ والوقت"
+                        } else {
+                            "Garde chaque échange avec la date et l’heure"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -673,27 +684,34 @@ fun ReglagesScreen(
                     onClick = { showClearJournalConfirm = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Effacer le journal ($journalCount)", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        if (isArabic) "مسح السجل ($journalCount)" else "Effacer le journal ($journalCount)",
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-            Text("Propositions de sauvegarde", style = MaterialTheme.typography.titleSmall)
-            Row(
+            Text(
+                if (isArabic) "اقتراحات الحفظ التلقائي" else "Propositions de sauvegarde",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SaveBehavior.entries.forEach { behavior ->
                     FilterChip(
                         selected = settings.saveBehavior == behavior,
                         onClick = { onSaveBehaviorChange(behavior) },
-                        label = { Text(behavior.labelFr) },
+                        label = { Text(if (isArabic) behavior.labelAr else behavior.labelFr) },
                     )
                 }
             }
             Text(
-                text = settings.saveBehavior.subtitleFr,
+                text = if (isArabic) settings.saveBehavior.subtitleAr else settings.saveBehavior.subtitleFr,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -706,9 +724,16 @@ fun ReglagesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Recherche par le sens", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Index local hors ligne par concepts et trigrammes (prêt pour EmbeddingGemma 2)",
+                        if (isArabic) "البحث الدلالي (بالمعنى)" else "Recherche par le sens",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "فهرس محلي دون إنترنت بالمفاهيم والكلمات المتقاربة"
+                        } else {
+                            "Index local hors ligne par concepts et trigrammes (prêt pour EmbeddingGemma 2)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -721,7 +746,10 @@ fun ReglagesScreen(
         }
 
         // 4. Rappels
-        SettingsSectionCard(title = "Rappels et récapitulatif", icon = Icons.Filled.NotificationsActive) {
+        SettingsSectionCard(
+            title = if (isArabic) "التذكيرات والملخص اليومي" else "Rappels et récapitulatif",
+            icon = Icons.Filled.NotificationsActive,
+        ) {
             if (!notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -729,13 +757,13 @@ fun ReglagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Autorisation notifications requise",
+                        text = if (isArabic) "إذن الإشعارات مطلوب" else "Autorisation notifications requise",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
                     Button(onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                        Text("Autoriser")
+                        Text(if (isArabic) "سماح" else "Autoriser")
                     }
                 }
             }
@@ -746,12 +774,23 @@ fun ReglagesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Alarmes exactes", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = if (exactAlarmAllowed) {
-                            "Autorisées — les rappels sonnent à la minute près"
+                        if (isArabic) "منبهات دقيقة" else "Alarmes exactes",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            if (exactAlarmAllowed) {
+                                "مسموح — ترن التذكيرات في الدقيقة المحددة تماماً"
+                            } else {
+                                "غير مسموح — قد تتأخر التذكيرات قليلاً"
+                            }
                         } else {
-                            "Non autorisées — les rappels peuvent avoir un léger décalage"
+                            if (exactAlarmAllowed) {
+                                "Autorisées — les rappels sonnent à la minute près"
+                            } else {
+                                "Non autorisées — les rappels peuvent avoir un léger décalage"
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (exactAlarmAllowed) {
@@ -763,7 +802,7 @@ fun ReglagesScreen(
                 }
                 if (!exactAlarmAllowed) {
                     OutlinedButton(onClick = { ReminderScheduler.openExactAlarmSettings(context) }) {
-                        Text("Régler")
+                        Text(if (isArabic) "ضبط" else "Régler")
                     }
                 }
             }
@@ -776,11 +815,14 @@ fun ReglagesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Récapitulatif du soir", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (isArabic) "ملخص المساء اليومي" else "Récapitulatif du soir",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     Text(
                         text = String.format(
-                            Locale.FRANCE,
-                            "Notification quotidienne à %dh%02d",
+                            Locale.US,
+                            if (isArabic) "إشعار يومي الساعة %02d:%02d" else "Notification quotidienne à %dh%02d",
                             settings.eveningSummaryHour,
                             settings.eveningSummaryMinute,
                         ),
@@ -809,7 +851,7 @@ fun ReglagesScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Changer l’heure du récapitulatif")
+                    Text(if (isArabic) "تغيير وقت ملخص المساء" else "Changer l’heure du récapitulatif")
                 }
             }
 
@@ -891,16 +933,24 @@ fun ReglagesScreen(
         }
 
         // 5. Sauvegardes JSON + Markdown
-        SettingsSectionCard(title = "Sauvegardes (JSON + Markdown)", icon = Icons.Filled.Save) {
+        SettingsSectionCard(
+            title = if (isArabic) "النسخ الاحتياطي (JSON + Markdown)" else "Sauvegardes (JSON + Markdown)",
+            icon = Icons.Filled.Save,
+        ) {
             Text(
-                text = settings.backupFolderUri?.let { "Dossier configuré : prêt à exporter" }
-                    ?: "Aucun dossier choisi pour le moment",
+                text = settings.backupFolderUri?.let {
+                    if (isArabic) "المجلد مهيّأ: جاهز للتصدير" else "Dossier configuré : prêt à exporter"
+                } ?: if (isArabic) "لم يتم اختيار مجلد بعد" else "Aucun dossier choisi pour le moment",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             settings.lastBackupAt?.let { last ->
                 Text(
-                    text = "Dernière sauvegarde : ${FrenchDateParser.formatShortDate(last)}",
+                    text = if (isArabic) {
+                        "آخر نسخة احتياطية: ${FrenchDateParser.formatShortDate(last)}"
+                    } else {
+                        "Dernière sauvegarde : ${FrenchDateParser.formatShortDate(last)}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary,
                 )
@@ -914,7 +964,13 @@ fun ReglagesScreen(
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (settings.backupFolderUri == null) "Choisir un dossier" else "Changer de dossier")
+                Text(
+                    if (isArabic) {
+                        if (settings.backupFolderUri == null) "اختيار مجلد" else "تغيير المجلد"
+                    } else {
+                        if (settings.backupFolderUri == null) "Choisir un dossier" else "Changer de dossier"
+                    }
+                )
             }
 
             Row(
@@ -928,7 +984,7 @@ fun ReglagesScreen(
                         .weight(1f)
                         .testTag("export_now_button"),
                 ) {
-                    Text("Exporter")
+                    Text(if (isArabic) "تصدير" else "Exporter")
                 }
                 OutlinedButton(
                     onClick = { importPicker.launch(arrayOf("application/json", "*/*")) },
@@ -938,7 +994,7 @@ fun ReglagesScreen(
                 ) {
                     Icon(Icons.Filled.UploadFile, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Importer")
+                    Text(if (isArabic) "استيراد" else "Importer")
                 }
             }
 
@@ -948,9 +1004,16 @@ fun ReglagesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Sauvegarde automatique quotidienne", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Exporte chaque jour JSON + Markdown dans ton dossier",
+                        if (isArabic) "نسخ احتياطي يومي تلقائي" else "Sauvegarde automatique quotidienne",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "يصدر يومياً ملفات JSON + Markdown داخل مجلدك"
+                        } else {
+                            "Exporte chaque jour JSON + Markdown dans ton dossier"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -969,6 +1032,7 @@ fun ReglagesScreen(
             onlineTtsEnabled = settings.onlineTtsEnabled,
             onlineSttEnabled = settings.onlineSttEnabled,
             providers = onlineProviders,
+            isArabic = isArabic,
             onOnlineModeChange = onOnlineModeChange,
             onOnlineTtsChange = onOnlineTtsChange,
             onOnlineSttChange = onOnlineSttChange,
@@ -980,20 +1044,35 @@ fun ReglagesScreen(
         )
 
         // 6. Mode hors ligne & transparence technique
-        SettingsSectionCard(title = "Mode hors ligne et moteurs locaux", icon = Icons.Filled.CloudOff) {
+        SettingsSectionCard(
+            title = if (isArabic) "الوضع دون إنترنت والمحركات المحلية" else "Mode hors ligne et moteurs locaux",
+            icon = Icons.Filled.CloudOff,
+        ) {
             Text(
-                text = "Hors ligne prioritaire : aucun compte, aucun serveur, aucun Firebase. Le mode en ligne reste désactivé tant que tu ne l’actives pas.",
+                text = if (isArabic) {
+                    "الأولوية للعمل دون إنترنت: لا حساب، لا خادم خارجي. يبقى الوضع المتصل معطّلاً حتى تفعّله بنفسك."
+                } else {
+                    "Hors ligne prioritaire : aucun compte, aucun serveur, aucun Firebase. Le mode en ligne reste désactivé tant que tu ne l’actives pas."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "• Voix hors ligne : reconnaissance Android sur l’appareil, secours Vosk français (.zip), mains libres actif uniquement à l’écran.",
+                text = if (isArabic) {
+                    "• صوت دون إنترنت: تعرف أندرويد على الجهاز أو احتياطي Vosk (.zip)، والتشغيل التلقائي نشط فقط أثناء عرض الشاشة."
+                } else {
+                    "• Voix hors ligne : reconnaissance Android sur l’appareil, secours Vosk français (.zip), mains libres actif uniquement à l’écran."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "• Recherche par le sens : index local sans modèle (concepts français + trigrammes). Le moteur est isolé pour accueillir des vecteurs EmbeddingGemma 2 ultérieurement.",
+                text = if (isArabic) {
+                    "• البحث بالمعنى: فهرس محلي سريع دون نماذج ثقيلة، ومهيّأ مستقبلاً لدعم متجهات EmbeddingGemma 2."
+                } else {
+                    "• Recherche par le sens : index local sans modèle (concepts français + trigrammes). Le moteur est isolé pour accueillir des vecteurs EmbeddingGemma 2 ultérieurement."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1017,6 +1096,10 @@ fun ReglagesScreen(
             voiceState = voiceState,
             isArabic = isArabic,
             assistantName = settings.assistantName,
+            ttsSpeechRate = settings.ttsSpeechRate,
+            ttsPitch = settings.ttsPitch,
+            onTtsRateChange = onTtsRateChange,
+            onTtsPitchChange = onTtsPitchChange,
             onDismiss = { showVoiceLibrary = false },
             onSelectVoice = onSelectVoice,
             onPreviewVoice = onPreviewVoice,
@@ -1051,6 +1134,7 @@ fun ReglagesScreen(
             llmState = llmState,
             isArabic = isArabic,
             assistantName = settings.assistantName,
+            activeNoteCount = activeNoteCount,
             onDismiss = { showDebugSheet = false },
             onTestTts = onTestTts,
             onTestStt = {
@@ -1066,8 +1150,16 @@ fun ReglagesScreen(
     if (showClearJournalConfirm) {
         AlertDialog(
             onDismissRequest = { showClearJournalConfirm = false },
-            title = { Text("Effacer le journal ?") },
-            text = { Text("Les $journalCount échange(s) seront supprimés. Tes fiches ne seront pas touchées.") },
+            title = { Text(if (isArabic) "مسح سجل المحادثات؟" else "Effacer le journal ?") },
+            text = {
+                Text(
+                    if (isArabic) {
+                        "سيتم حذف $journalCount رسالة. لن تتأثر ملاحظاتك."
+                    } else {
+                        "Les $journalCount échange(s) seront supprimés. Tes fiches ne seront pas touchées."
+                    }
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1076,11 +1168,11 @@ fun ReglagesScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("Effacer")
+                    Text(if (isArabic) "مسح" else "Effacer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearJournalConfirm = false }) { Text("Annuler") }
+                TextButton(onClick = { showClearJournalConfirm = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }

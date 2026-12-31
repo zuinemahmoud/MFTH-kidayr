@@ -1,5 +1,9 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -29,13 +33,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -44,6 +52,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.shortcuts.MemoLaunchContract
 import com.example.ui.screens.FichesScreen
 import com.example.ui.screens.ParlerScreen
 import com.example.ui.screens.ReglagesScreen
@@ -81,6 +90,8 @@ fun MemoApp(viewModel: MemoViewModel) {
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
     val interactiveVoiceOpen by viewModel.isInteractiveVoiceOpen.collectAsStateWithLifecycle()
     val isLivePaused by viewModel.isLivePaused.collectAsStateWithLifecycle()
+    val isLivePausedBySilence by viewModel.isLivePausedBySilence.collectAsStateWithLifecycle()
+    val liveSessionExchangeCount by viewModel.liveSessionExchangeCount.collectAsStateWithLifecycle()
     val lastLiveUserText by viewModel.lastLiveUserText.collectAsStateWithLifecycle()
     val journalEntries by viewModel.journalEntries.collectAsStateWithLifecycle()
     val threads by viewModel.threads.collectAsStateWithLifecycle()
@@ -99,7 +110,36 @@ fun MemoApp(viewModel: MemoViewModel) {
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val activeNoteCount by viewModel.activeNoteCount.collectAsStateWithLifecycle()
     val learnedFacts by viewModel.learnedFacts.collectAsStateWithLifecycle()
+    val pendingNoteIdToOpen by viewModel.pendingNoteIdToOpen.collectAsStateWithLifecycle()
+    val pendingLaunchAction by viewModel.pendingLaunchAction.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    fun navigateTo(dest: MemoDestination) {
+        navController.navigate(dest.route) {
+            popUpTo(MemoDestination.PARLER.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val context = LocalContext.current
+    var pendingMicLaunchAction by remember { mutableStateOf<String?>(null) }
+    val micLaunchPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pendingMicLaunchAction
+        pendingMicLaunchAction = null
+        if (granted) {
+            when (action) {
+                MemoLaunchContract.ACTION_OPEN_LIVE -> viewModel.openLiveMode()
+                MemoLaunchContract.ACTION_QUICK_DICTATION -> viewModel.startVoiceInput()
+            }
+        } else if (action != null) {
+            viewModel.showFeedback(
+                if (isArabic) "إذن الميكروفون مطلوب للمحادثة الصوتية." else "Autorisation micro requise pour parler."
+            )
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,6 +158,36 @@ fun MemoApp(viewModel: MemoViewModel) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(pendingLaunchAction) {
+        val action = pendingLaunchAction ?: return@LaunchedEffect
+        viewModel.consumePendingLaunchAction()
+        when (action) {
+            MemoLaunchContract.ACTION_NEW_NOTE -> {
+                viewModel.requestOpenNote(0L)
+                navigateTo(MemoDestination.FICHES)
+            }
+            MemoLaunchContract.ACTION_OPEN_LIVE,
+            MemoLaunchContract.ACTION_QUICK_DICTATION,
+            -> {
+                navigateTo(MemoDestination.PARLER)
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    if (action == MemoLaunchContract.ACTION_OPEN_LIVE) {
+                        viewModel.openLiveMode()
+                    } else {
+                        viewModel.startVoiceInput()
+                    }
+                } else {
+                    pendingMicLaunchAction = action
+                    micLaunchPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
     }
 
     LaunchedEffect(feedback) {
@@ -229,6 +299,8 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onMoodSelected = viewModel::setCompanionMood,
                                 onSetInteractiveVoiceOpen = viewModel::setInteractiveVoiceOpen,
                                 isLivePaused = isLivePaused,
+                                isLivePausedBySilence = isLivePausedBySilence,
+                                liveSessionExchangeCount = liveSessionExchangeCount,
                                 lastLiveUserText = lastLiveUserText,
                                 onOpenLiveMode = viewModel::openLiveMode,
                                 onCloseLiveMode = viewModel::closeLiveMode,
@@ -269,6 +341,27 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onToggleAutoBargeIn = viewModel::setBargeInAutoEnabled,
                                 onSelectDailyMood = viewModel::recordMoodCheckIn,
                                 onShareText = viewModel::shareText,
+                                activeNoteCount = activeNoteCount,
+                                ttsSpeechRate = settings.ttsSpeechRate,
+                                ttsPitch = settings.ttsPitch,
+                                onTtsRateChange = viewModel::setTtsSpeechRate,
+                                onTtsPitchChange = viewModel::setTtsPitch,
+                                onOpenLinkedNote = { noteId ->
+                                    viewModel.requestOpenNote(noteId)
+                                    navigateTo(MemoDestination.FICHES)
+                                },
+                                onOpenNewNote = {
+                                    viewModel.requestOpenNote(0L)
+                                    navigateTo(MemoDestination.FICHES)
+                                },
+                                onOpenMemoryAudit = {
+                                    viewModel.refreshMemoryAudit()
+                                    navigateTo(MemoDestination.FICHES)
+                                },
+                                onCreateTemplateNote = { item ->
+                                    viewModel.createTemplateAndOpen(item)
+                                    navigateTo(MemoDestination.FICHES)
+                                },
                             )
                         }
                         composable(MemoDestination.FICHES.route) {
@@ -296,16 +389,19 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onRequestAudit = viewModel::refreshMemoryAudit,
                                 onApplySuggestedCategory = viewModel::applySuggestedCategory,
                                 onAskAiSummary = {
-                                    navController.navigate(MemoDestination.PARLER.route) {
-                                        popUpTo(MemoDestination.PARLER.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
+                                    navigateTo(MemoDestination.PARLER)
                                     viewModel.askAiMemorySummary()
                                 },
                                 onToggleChecklistItem = viewModel::toggleNoteChecklistItem,
                                 onShareNote = viewModel::shareNote,
                                 onShareText = viewModel::shareText,
+                                pendingNoteIdToOpen = pendingNoteIdToOpen,
+                                onConsumePendingNoteToOpen = viewModel::consumePendingNoteToOpen,
+                                onTogglePin = viewModel::togglePinNote,
+                                onDiscussNote = { note ->
+                                    navigateTo(MemoDestination.PARLER)
+                                    viewModel.discussNote(note)
+                                },
                             )
                         }
                         composable(MemoDestination.REGLAGES.route) {

@@ -238,7 +238,9 @@ object FrenchDateParser {
             }
         }
 
-        if (!dateMatched && !timeMatched) return null
+        if (!dateMatched && !timeMatched) {
+            return parseArabic(original, nowMillis)
+        }
 
         cal.set(Calendar.HOUR_OF_DAY, hour)
         cal.set(Calendar.MINUTE, minute)
@@ -250,6 +252,132 @@ object FrenchDateParser {
         }
 
         return buildResult(cal.timeInMillis, nowMillis, cleaned)
+    }
+
+    private fun parseArabic(original: String, nowMillis: Long): ParsedDateResult? {
+        if (!original.any { it in '\u0600'..'\u06FF' }) return null
+        val ar = original
+            .replace('ة', 'ه')
+            .replace('ى', 'ي')
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ً', ' ')
+            .replace(Regex("[\\u064B-\\u0652]"), "")
+        var cleaned = original
+        val cal = Calendar.getInstance(LOCALE_FR).apply {
+            timeInMillis = nowMillis
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        val arHalfHour = Regex("""بعد\s+(?:نصف|نص)\s+ساع[هة]""")
+        val arOneHour = Regex("""بعد\s+(?:ساع[هة]|1\s*ساع[هة])""")
+        val arAmount = Regex("""بعد\s+(\d{1,3})\s*(دقيق[هة]|دقائق|دقايق|ساع[هة]|ساعات|يوم|ايام)""")
+
+        when {
+            arHalfHour.containsMatchIn(ar) -> {
+                cal.add(Calendar.MINUTE, 30)
+                cleaned = cleaned.replace(arHalfHour, "")
+                return buildResult(cal.timeInMillis, nowMillis, cleaned)
+            }
+            arAmount.containsMatchIn(ar) -> {
+                arAmount.find(ar)?.let { m ->
+                    val amount = m.groupValues[1].toIntOrNull() ?: return@let
+                    val unit = m.groupValues[2]
+                    when {
+                        unit.startsWith("دق") -> cal.add(Calendar.MINUTE, amount)
+                        unit.startsWith("ساع") -> cal.add(Calendar.HOUR_OF_DAY, amount)
+                        else -> cal.add(Calendar.DAY_OF_YEAR, amount)
+                    }
+                    cleaned = cleaned.replace(arAmount, "")
+                    return buildResult(cal.timeInMillis, nowMillis, cleaned)
+                }
+            }
+            arOneHour.containsMatchIn(ar) -> {
+                cal.add(Calendar.HOUR_OF_DAY, 1)
+                cleaned = cleaned.replace(arOneHour, "")
+                return buildResult(cal.timeInMillis, nowMillis, cleaned)
+            }
+        }
+
+        var dateMatched = false
+        var timeMatched = false
+        var hour = 9
+        var minute = 0
+
+        val arAfterTomorrow = Regex("""بعد\s+(?:غد|غدا|بكر[هة])""")
+        val arTomorrow = Regex("""(?:غد|غدا|بكر[هة])""")
+        val arToday = Regex("""اليوم""")
+
+        when {
+            arAfterTomorrow.containsMatchIn(ar) -> {
+                cal.add(Calendar.DAY_OF_YEAR, 2)
+                dateMatched = true
+                cleaned = cleaned.replace(arAfterTomorrow, "")
+            }
+            arTomorrow.containsMatchIn(ar) -> {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                dateMatched = true
+                cleaned = cleaned.replace(Regex("""(?:غداً?|بكر[هة])"""), "")
+            }
+            arToday.containsMatchIn(ar) -> {
+                dateMatched = true
+                cleaned = cleaned.replace(arToday, "")
+            }
+        }
+
+        val arTime = Regex("""(?:الساع[هة]\s*|ساع[هة]\s*)?(\d{1,2})\s*(?::|h|و)?\s*(\d{1,2})?\s*(صباحا|مساء|ظهرا)?""")
+        val hasExplicitClock = Regex("""(?:الساع[هة]|ساع[هة]|\d{1,2}:\d{2})""").containsMatchIn(ar)
+        if (hasExplicitClock) {
+            arTime.find(ar)?.let { m ->
+                val rawH = m.groupValues[1].toIntOrNull()
+                val rawMin = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+                val period = m.groupValues[3]
+                if (rawH != null && rawH in 0..23 && rawMin in 0..59) {
+                    hour = when {
+                        period.startsWith("مسا") && rawH in 1..11 -> rawH + 12
+                        period.startsWith("ظهر") && rawH in 1..11 -> rawH + 12
+                        period.startsWith("صباح") && rawH == 12 -> 0
+                        else -> rawH
+                    }
+                    minute = rawMin
+                    timeMatched = true
+                    cleaned = cleaned.replace(Regex("""(?:الساع[هة]\s*|ساع[هة]\s*)?\d{1,2}\s*(?::|h)?\s*\d{0,2}\s*(?:صباحاً?|مساءً?|ظهراً?)?"""), "")
+                }
+            }
+        } else if (dateMatched) {
+            when {
+                ar.contains("مسا") -> {
+                    hour = 19
+                    cleaned = cleaned.replace(Regex("""مساءً?"""), "")
+                }
+                ar.contains("ظهر") -> {
+                    hour = 12
+                    cleaned = cleaned.replace(Regex("""ظهراً?"""), "")
+                }
+                ar.contains("صباح") -> {
+                    hour = 9
+                    cleaned = cleaned.replace(Regex("""صباحاً?"""), "")
+                }
+            }
+        }
+
+        if (!dateMatched && !timeMatched) return null
+
+        cal.set(Calendar.HOUR_OF_DAY, hour)
+        cal.set(Calendar.MINUTE, minute)
+        if (!dateMatched && cal.timeInMillis <= nowMillis) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        if (dateMatched && !timeMatched && cal.timeInMillis <= nowMillis) {
+            cal.add(Calendar.HOUR_OF_DAY, 1)
+        }
+        val finalCleaned = cleaned
+            .replace(Regex("""^(?:بـ?|عن|ان|ل)\s+"""), "")
+            .replace(MULTI_SPACE, " ")
+            .trim(' ', ',', '،', ':', ';', '-', '«', '»')
+        return buildResult(cal.timeInMillis, nowMillis, finalCleaned)
     }
 
     private fun buildResult(epochMillis: Long, nowMillis: Long, rawCleaned: String): ParsedDateResult {
@@ -289,6 +417,33 @@ object FrenchDateParser {
             else -> {
                 val dateFmt = SimpleDateFormat("EEEE d MMMM", LOCALE_FR)
                 "${dateFmt.format(Date(epochMillis))} à $timeStr"
+            }
+        }
+    }
+
+    fun formatArabicDateTime(epochMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+        val localeAr = Locale.forLanguageTag("ar")
+        val nowCal = Calendar.getInstance(localeAr).apply { timeInMillis = nowMillis }
+        val targetCal = Calendar.getInstance(localeAr).apply { timeInMillis = epochMillis }
+        val timeStr = String.format(
+            Locale.US,
+            "%02d:%02d",
+            targetCal.get(Calendar.HOUR_OF_DAY),
+            targetCal.get(Calendar.MINUTE),
+        )
+        val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
+        val dayDiff = if (sameYear) {
+            targetCal.get(Calendar.DAY_OF_YEAR) - nowCal.get(Calendar.DAY_OF_YEAR)
+        } else {
+            999
+        }
+        return when (dayDiff) {
+            0 -> "اليوم الساعة $timeStr"
+            1 -> "غداً الساعة $timeStr"
+            2 -> "بعد غد الساعة $timeStr"
+            else -> {
+                val dateFmt = SimpleDateFormat("EEEE d MMMM", localeAr)
+                "${dateFmt.format(Date(epochMillis))} الساعة $timeStr"
             }
         }
     }

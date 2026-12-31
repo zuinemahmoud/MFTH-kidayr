@@ -16,4 +16,19 @@
     <string name="trash_title">Corbeille</string>
     <string name="reminder_channel_name">Rappels Mémo</string>
     <string name="reminder_channel_desc">Notifications de tes rappels vocaux et écrits</string>
+    <string name="tile_live_label">Mémo Live</string>
+    <string name="tile_live_subtitle">Parler sans coupure</string>
+    <string name="widget_name">Mémo Rapide</string>
+    <string name="widget_description">Lance le mode Live, une dictée vocale ou une nouvelle fiche en un geste</string>
+    <string name="widget_subtitle_default">Prêt hors ligne</string>
+    <string name="widget_subtitle_count">%1$d fiche(s) · prêt hors ligne</string>
+    <string name="widget_action_live">Live</string>
+    <string name="widget_action_dictate">Dicter</string>
+    <string name="widget_action_note">Fiche</string>
+    <string name="shortcut_live_short">Mode Live</string>
+    <string name="shortcut_live_long">Lancer le mode vocal Live</string>
+    <string name="shortcut_dictate_short">Dictée rapide</string>
+    <string name="shortcut_dictate_long">Dicter un mémo vocal</string>
+    <string name="shortcut_note_short">Nouvelle fiche</string>
+    <string name="shortcut_note_long">Créer une nouvelle fiche</string>
 </resources>

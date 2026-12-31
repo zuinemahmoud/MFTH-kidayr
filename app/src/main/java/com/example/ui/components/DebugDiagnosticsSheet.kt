@@ -56,6 +56,8 @@ fun DebugDiagnosticsSheet(
     llmState: LlmEngineState,
     isArabic: Boolean,
     assistantName: String = "Mémo",
+    activeNoteCount: Int? = null,
+    threadsCount: Int? = null,
     onDismiss: () -> Unit,
     onTestTts: () -> Unit,
     onTestStt: () -> Unit,
@@ -143,13 +145,23 @@ fun DebugDiagnosticsSheet(
                             value = "${snapshot.memoryTrimCount}",
                         )
                     }
+                    if (activeNoteCount != null || threadsCount != null) {
+                        MetricLine(
+                            label = if (isArabic) "البيانات المحلية" else "Mémoire locale",
+                            value = if (isArabic) {
+                                "${activeNoteCount ?: 0} ملاحظة · ${threadsCount ?: 1} محادثة"
+                            } else {
+                                "${activeNoteCount ?: 0} fiche(s) · ${threadsCount ?: 1} fil(s)"
+                            },
+                        )
+                    }
                     MetricLine(
                         label = if (isArabic) "الذكاء المحلي" else "Modèle LLM",
                         value = when (llmState) {
                             is LlmEngineState.Ready -> llmState.modelName
-                            is LlmEngineState.Loading -> "Chargement…"
-                            is LlmEngineState.Error -> "Erreur: ${llmState.message}"
-                            else -> "Mode Express (règles instantanées)"
+                            is LlmEngineState.Loading -> if (isArabic) "جاري التحميل…" else "Chargement…"
+                            is LlmEngineState.Error -> if (isArabic) "خطأ: ${llmState.message}" else "Erreur: ${llmState.message}"
+                            else -> if (isArabic) "الوضع السريع (قواعد فورية)" else "Mode Express (règles instantanées)"
                         },
                     )
                 }

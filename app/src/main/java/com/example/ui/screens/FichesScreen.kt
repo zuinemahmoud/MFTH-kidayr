@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -112,12 +115,34 @@ fun FichesScreen(
     onToggleChecklistItem: (MemoNoteEntity, Int) -> Unit = { _, _ -> },
     onShareNote: (MemoNoteEntity) -> Unit = {},
     onShareText: (String) -> Unit = {},
+    pendingNoteIdToOpen: Long? = null,
+    onConsumePendingNoteToOpen: () -> Unit = {},
+    onTogglePin: (MemoNoteEntity) -> Unit = {},
+    onDiscussNote: (MemoNoteEntity) -> Unit = {},
 ) {
     var editingNote by remember { mutableStateOf<MemoNoteEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
     var showAudit by remember { mutableStateOf(false) }
     var showNewCategoryDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingNoteIdToOpen, notes) {
+        val targetId = pendingNoteIdToOpen ?: return@LaunchedEffect
+        if (targetId == 0L) {
+            editingNote = null
+            showEditor = true
+            onConsumePendingNoteToOpen()
+        } else {
+            val match = notes.find { it.id == targetId }
+            if (match != null) {
+                editingNote = match
+                showEditor = true
+                onConsumePendingNoteToOpen()
+            } else if (notes.isNotEmpty()) {
+                onConsumePendingNoteToOpen()
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -160,7 +185,7 @@ fun FichesScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "Analyse mémoire",
+                            contentDescription = if (isArabic) "تحليل الذاكرة" else "Analyse mémoire",
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -177,7 +202,7 @@ fun FichesScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = "Ouvrir la corbeille",
+                                contentDescription = if (isArabic) "سلة المهملات" else "Ouvrir la corbeille",
                             )
                         }
                     }
@@ -393,8 +418,11 @@ fun FichesScreen(
                                 editingNote = note
                                 showEditor = true
                             },
+                            isArabic = isArabic,
                             onToggleChecklistItem = onToggleChecklistItem,
                             onShareNote = onShareNote,
+                            onTogglePin = onTogglePin,
+                            onDiscussNote = onDiscussNote,
                         )
                     }
                 }
@@ -422,10 +450,13 @@ fun FichesScreen(
         NoteEditorSheet(
             note = editingNote,
             categories = categories,
+            isArabic = isArabic,
+            assistantName = assistantName,
             onDismiss = { showEditor = false },
             onSave = onSaveNote,
             onRequestDelete = onMoveToTrash,
             onShareNote = onShareText,
+            onDiscussNote = onDiscussNote,
         )
     }
 
@@ -506,6 +537,7 @@ private fun AddCategoryDialog(
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                     shape = CircleShape,
                                 )
+                                .semantics { contentDescription = pal.labelFr }
                                 .clickable { colorKey = pal.key },
                         )
                     }

@@ -68,6 +68,7 @@ fun LocalModelsSection(
     onDownloadCustomUrl: (String, String, String?) -> Unit,
     onPauseDownload: (String) -> Unit,
     onCancelDownload: (String, String) -> Unit,
+    isArabic: Boolean = false,
 ) {
     var modelToDelete by remember { mutableStateOf<InstalledModel?>(null) }
     var downloadSpecForToken by remember { mutableStateOf<LocalModelSpec?>(null) }
@@ -100,7 +101,10 @@ fun LocalModelsSection(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(text = "Cerveau local (LiteRT-LM)", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = if (isArabic) "العقل المحلي (LiteRT-LM)" else "Cerveau local (LiteRT-LM)",
+                    style = MaterialTheme.typography.titleLarge,
+                )
             }
 
             // Real RAM detection advice
@@ -110,7 +114,7 @@ fun LocalModelsSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = ramAdvice.headlineFr,
+                    text = if (isArabic) ramAdvice.headlineAr else ramAdvice.headlineFr,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -120,10 +124,18 @@ fun LocalModelsSection(
 
             // Engine runtime state
             val stateText = when (engineState) {
-                is LlmEngineState.Idle -> "Aucun modèle chargé en mémoire. Les commandes simples fonctionnent toujours."
-                is LlmEngineState.Loading -> "Chargement de ${engineState.modelName}…"
-                is LlmEngineState.Ready -> "Actif en mémoire : ${engineState.modelName}"
-                is LlmEngineState.ReleasedLowMemory -> "Modèle ${engineState.previousModelName} libéré automatiquement (mémoire faible)."
+                is LlmEngineState.Idle -> if (isArabic) {
+                    "لم يتم تحميل نموذج بعد. الأوامر السريعة تعمل دائماً."
+                } else {
+                    "Aucun modèle chargé en mémoire. Les commandes simples fonctionnent toujours."
+                }
+                is LlmEngineState.Loading -> if (isArabic) "جاري تحميل ${engineState.modelName}…" else "Chargement de ${engineState.modelName}…"
+                is LlmEngineState.Ready -> if (isArabic) "نشط في الذاكرة: ${engineState.modelName}" else "Actif en mémoire : ${engineState.modelName}"
+                is LlmEngineState.ReleasedLowMemory -> if (isArabic) {
+                    "تم تحرير ${engineState.previousModelName} تلقائياً بسبب انخفاض الذاكرة."
+                } else {
+                    "Modèle ${engineState.previousModelName} libéré automatiquement (mémoire faible)."
+                }
                 is LlmEngineState.Error -> engineState.message
             }
             Row(
@@ -151,7 +163,7 @@ fun LocalModelsSection(
                 }
                 if (engineState is LlmEngineState.Ready) {
                     TextButton(onClick = onUnloadModel) {
-                        Text("Décharger")
+                        Text(if (isArabic) "إلغاء التحميل" else "Décharger")
                     }
                 }
             }
@@ -179,7 +191,7 @@ fun LocalModelsSection(
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Importer .litertlm")
+                    Text(if (isArabic) "استيراد .litertlm" else "Importer .litertlm")
                 }
                 OutlinedButton(
                     onClick = { showCustomUrlDialog = true },
@@ -187,14 +199,17 @@ fun LocalModelsSection(
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Lien direct")
+                    Text(if (isArabic) "رابط مباشر" else "Lien direct")
                 }
             }
 
             // Installed models
             if (installedModels.isNotEmpty()) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                Text("Modèles installés (${installedModels.size})", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (isArabic) "النماذج المثبتة (${installedModels.size})" else "Modèles installés (${installedModels.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 installedModels.forEach { installed ->
                     val isSelected = installed.fileName == activeModelFileName
                     val isLoaded = engineState is LlmEngineState.Ready && engineState.fileName == installed.fileName
@@ -226,7 +241,7 @@ fun LocalModelsSection(
                                     if (isLoaded) {
                                         Icon(
                                             Icons.Filled.CheckCircle,
-                                            contentDescription = "Chargé",
+                                            contentDescription = if (isArabic) "محمّل" else "Chargé",
                                             tint = MaterialTheme.colorScheme.secondary,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -240,13 +255,13 @@ fun LocalModelsSection(
                             }
                             if (!isLoaded) {
                                 TextButton(onClick = { onSelectAndLoadModel(installed) }) {
-                                    Text("Charger")
+                                    Text(if (isArabic) "تحميل" else "Charger")
                                 }
                             }
                             IconButton(onClick = { modelToDelete = installed }) {
                                 Icon(
                                     imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Supprimer ${installed.fileName}",
+                                    contentDescription = if (isArabic) "حذف ${installed.fileName}" else "Supprimer ${installed.fileName}",
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -257,7 +272,10 @@ fun LocalModelsSection(
 
             // Catalog
             HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-            Text("Modèles recommandés (téléchargement avec reprise)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (isArabic) "نماذج موصى بها (مع الاستئناف)" else "Modèles recommandés (téléchargement avec reprise)",
+                style = MaterialTheme.typography.titleSmall,
+            )
 
             LocalModelCatalog.models.forEach { spec ->
                 val installed = installedModels.find { it.fileName == spec.fileName }
@@ -291,7 +309,7 @@ fun LocalModelsSection(
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                     ) {
                                         Text(
-                                            text = "Conseillé",
+                                            text = if (isArabic) "موصى به" else "Conseillé",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -307,7 +325,7 @@ fun LocalModelsSection(
                         }
 
                         Text(
-                            text = spec.summaryFr,
+                            text = if (isArabic) spec.summaryAr else spec.summaryFr,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -324,8 +342,13 @@ fun LocalModelsSection(
                             } else {
                                 LocalModelCatalog.formatBytes(dl.downloadedBytes)
                             }
+                            val dlStatusText = dl.errorMessage ?: if (dl.isDownloading) {
+                                if (isArabic) "جاري التحميل : $sizeLine" else "Téléchargement : $sizeLine"
+                            } else {
+                                if (isArabic) "متوقف مؤقتاً : $sizeLine" else "En pause : $sizeLine"
+                            }
                             Text(
-                                text = dl.errorMessage ?: if (dl.isDownloading) "Téléchargement : $sizeLine" else "En pause : $sizeLine",
+                                text = dlStatusText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (dl.errorMessage != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -334,7 +357,7 @@ fun LocalModelsSection(
                                     OutlinedButton(onClick = { onPauseDownload(spec.id) }) {
                                         Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Pause")
+                                        Text(if (isArabic) "إيقاف مؤقت" else "Pause")
                                     }
                                 } else {
                                     Button(onClick = {
@@ -346,16 +369,22 @@ fun LocalModelsSection(
                                     }) {
                                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (dl.requiresAuth) "Jeton HF" else "Reprendre")
+                                        Text(
+                                            if (dl.requiresAuth) {
+                                                if (isArabic) "رمز HF" else "Jeton HF"
+                                            } else {
+                                                if (isArabic) "استئناف" else "Reprendre"
+                                            }
+                                        )
                                     }
                                 }
                                 TextButton(onClick = { onCancelDownload(spec.id, spec.fileName) }) {
-                                    Text("Annuler", color = MaterialTheme.colorScheme.error)
+                                    Text(if (isArabic) "إلغاء" else "Annuler", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         } else if (installed != null) {
                             Text(
-                                text = "Déjà installé dans le stockage privé.",
+                                text = if (isArabic) "مثبّت بالفعل في التخزين الخاص." else "Déjà installé dans le stockage privé.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
@@ -376,7 +405,7 @@ fun LocalModelsSection(
                                 ) {
                                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Télécharger")
+                                    Text(if (isArabic) "تحميل" else "Télécharger")
                                 }
                             }
                         }
@@ -390,17 +419,23 @@ fun LocalModelsSection(
         var hfToken by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { downloadSpecForToken = null },
-            title = { Text("Télécharger ${spec.displayName}") },
+            title = {
+                Text(if (isArabic) "تحميل ${spec.displayName}" else "Télécharger ${spec.displayName}")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Certains modèles Gemma sur Hugging Face demandent d’accepter leur licence. Tu peux laisser vide pour tenter un téléchargement public, ou coller un jeton d’accès Hugging Face (non enregistré sur disque).",
+                        text = if (isArabic) {
+                            "بعض نماذج Gemma على Hugging Face تتطلب قبول الترخيص. يمكنك ترك الحقل فارغاً للمحاولة العامة، أو لصق رمز الوصول (لا يُحفظ على القرص)."
+                        } else {
+                            "Certains modèles Gemma sur Hugging Face demandent d’accepter leur licence. Tu peux laisser vide pour tenter un téléchargement public, ou coller un jeton d’accès Hugging Face (non enregistré sur disque)."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
                         value = hfToken,
                         onValueChange = { hfToken = it },
-                        label = { Text("Jeton Hugging Face (optionnel)") },
+                        label = { Text(if (isArabic) "رمز Hugging Face (اختياري)" else "Jeton Hugging Face (optionnel)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -412,11 +447,11 @@ fun LocalModelsSection(
                     onStartDownload(spec, hfToken.takeIf { it.isNotBlank() })
                     downloadSpecForToken = null
                 }) {
-                    Text("Lancer")
+                    Text(if (isArabic) "بدء" else "Lancer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { downloadSpecForToken = null }) { Text("Annuler") }
+                TextButton(onClick = { downloadSpecForToken = null }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }
@@ -427,28 +462,28 @@ fun LocalModelsSection(
         var token by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCustomUrlDialog = false },
-            title = { Text("Télécharger depuis un lien direct") },
+            title = { Text(if (isArabic) "التحميل من رابط مباشر" else "Télécharger depuis un lien direct") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Nom du fichier (.litertlm)") },
-                        placeholder = { Text("mon-modele.litertlm") },
+                        label = { Text(if (isArabic) "اسم الملف (.litertlm)" else "Nom du fichier (.litertlm)") },
+                        placeholder = { Text(if (isArabic) "my-model.litertlm" else "mon-modele.litertlm") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text("URL HTTPS directe") },
+                        label = { Text(if (isArabic) "رابط HTTPS مباشر" else "URL HTTPS directe") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = token,
                         onValueChange = { token = it },
-                        label = { Text("Jeton Bearer (optionnel)") },
+                        label = { Text(if (isArabic) "رمز Bearer (اختياري)" else "Jeton Bearer (optionnel)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -466,11 +501,11 @@ fun LocalModelsSection(
                     },
                     enabled = url.startsWith("https://"),
                 ) {
-                    Text("Télécharger")
+                    Text(if (isArabic) "تحميل" else "Télécharger")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCustomUrlDialog = false }) { Text("Annuler") }
+                TextButton(onClick = { showCustomUrlDialog = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }
@@ -478,9 +513,15 @@ fun LocalModelsSection(
     modelToDelete?.let { model ->
         AlertDialog(
             onDismissRequest = { modelToDelete = null },
-            title = { Text("Supprimer ce modèle ?") },
+            title = { Text(if (isArabic) "حذف هذا النموذج؟" else "Supprimer ce modèle ?") },
             text = {
-                Text("« ${model.fileName} » (${LocalModelCatalog.formatBytes(model.sizeBytes)}) sera supprimé du stockage privé.")
+                Text(
+                    if (isArabic) {
+                        "سيتم حذف « ${model.fileName} » (${LocalModelCatalog.formatBytes(model.sizeBytes)}) من التخزين الخاص."
+                    } else {
+                        "« ${model.fileName} » (${LocalModelCatalog.formatBytes(model.sizeBytes)}) sera supprimé du stockage privé."
+                    }
+                )
             },
             confirmButton = {
                 Button(
@@ -490,11 +531,11 @@ fun LocalModelsSection(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("Supprimer")
+                    Text(if (isArabic) "حذف" else "Supprimer")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { modelToDelete = null }) { Text("Annuler") }
+                TextButton(onClick = { modelToDelete = null }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }

@@ -30,10 +30,12 @@ import com.example.ui.components.DailyMoodOption
 import com.example.domain.LearnedFact
 import com.example.domain.LearnedFactDetector
 import com.example.domain.LearnedMemoryStore
+import com.example.domain.LiveSessionSummaryHelper
 import com.example.domain.MemoryAnalyzer
 import com.example.domain.MemoryAuditReport
 import com.example.domain.PendingAction
 import com.example.domain.ProposalReplyResult
+import com.example.domain.QuickActionItem
 import com.example.domain.SaveProposal
 import com.example.domain.SemanticSearchEngine
 import com.example.domain.SmartSaveDetector
@@ -47,6 +49,8 @@ import com.example.online.NetworkUtils
 import com.example.online.OnlineAiClient
 import com.example.online.OnlineProviderConfig
 import com.example.reminders.ReminderScheduler
+import com.example.shortcuts.MemoLaunchContract
+import com.example.shortcuts.MemoQuickWidgetProvider
 import com.example.voice.OfflinePackStatus
 import com.example.voice.SentenceStreamBuffer
 import com.example.voice.SttErrorKind
@@ -131,8 +135,16 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     val trashedNotes: StateFlow<List<MemoNoteEntity>> = repo.trashedNotes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val upcomingReminders: StateFlow<List<MemoNoteEntity>> = repo.upcomingReminders()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val reminderRefreshTick = MutableStateFlow(0L)
+
+    val upcomingReminders: StateFlow<List<MemoNoteEntity>> = combine(
+        repo.activeNotes,
+        reminderRefreshTick,
+    ) { notes, _ ->
+        val now = System.currentTimeMillis()
+        notes.filter { !it.isDeleted && it.reminderAt != null && it.reminderAt > now }
+            .sortedBy { it.reminderAt }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeNoteCount: StateFlow<Int> = repo.activeNoteCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -176,9 +188,23 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLivePaused = MutableStateFlow(false)
     val isLivePaused: StateFlow<Boolean> = _isLivePaused.asStateFlow()
 
+    private val _isLivePausedBySilence = MutableStateFlow(false)
+    val isLivePausedBySilence: StateFlow<Boolean> = _isLivePausedBySilence.asStateFlow()
+
+    private val _liveSessionExchangeCount = MutableStateFlow(0)
+    val liveSessionExchangeCount: StateFlow<Int> = _liveSessionExchangeCount.asStateFlow()
+
     private val _lastLiveUserText = MutableStateFlow("")
     val lastLiveUserText: StateFlow<String> = _lastLiveUserText.asStateFlow()
 
+    private val _pendingNoteIdToOpen = MutableStateFlow<Long?>(null)
+    val pendingNoteIdToOpen: StateFlow<Long?> = _pendingNoteIdToOpen.asStateFlow()
+
+    private val _pendingLaunchAction = MutableStateFlow<String?>(null)
+    val pendingLaunchAction: StateFlow<String?> = _pendingLaunchAction.asStateFlow()
+
+    private val liveSessionTurns = mutableListOf<Pair<String, String>>()
+    private var liveSessionHasPrivate: Boolean = false
     private var liveRestartJob: Job? = null
     private var consecutiveLiveSilences: Int = 0
     private var consecutiveLiveBusyRetries: Int = 0
@@ -228,6 +254,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 scheduleLiveResume(delayMs = 360L)
             }
         }
+        voiceManager.onPartialSpeechHeard = {
+            consecutiveLiveSilences = 0
+            _isLivePausedBySilence.value = false
+        }
         voiceManager.onSttError = { kind, _, _ ->
             if (isAppInForeground &&
                 !_isLivePaused.value &&
@@ -237,9 +267,11 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 when (kind) {
                     SttErrorKind.SILENCE -> {
                         consecutiveLiveSilences++
-                        if (consecutiveLiveSilences <= 4) {
-                            scheduleLiveResume(delayMs = 450L)
+                        if (consecutiveLiveSilences <= 8) {
+                            val backoffMs = (450L + consecutiveLiveSilences * 75L).coerceAtMost(950L)
+                            scheduleLiveResume(delayMs = backoffMs)
                         } else if (_isInteractiveVoiceOpen.value) {
+                            _isLivePausedBySilence.value = true
                             _isLivePaused.value = true
                             voiceManager.clearStatusMessage()
                         }
@@ -262,6 +294,15 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     else -> Unit
                 }
             }
+        }
+        viewModelScope.launch {
+            combine(
+                repo.activeNoteCount,
+                settings.map { it.assistantName }.distinctUntilChanged(),
+            ) { count, assistantName -> count to assistantName }
+                .collect { (count, assistantName) ->
+                    MemoQuickWidgetProvider.syncStats(app, count, assistantName)
+                }
         }
         viewModelScope.launch {
             var lastLang: String? = null
@@ -329,6 +370,26 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun clearConversationCache() {
+        synchronized(shortConversationCache) {
+            shortConversationCache.clear()
+        }
+    }
+
+    private fun cancelActiveVoiceEngines(keepPausedFlag: Boolean = false) {
+        if (!keepPausedFlag) _isLivePaused.value = false
+        if (_isRecordingOnlineStt.value) {
+            _isRecordingOnlineStt.value = false
+            onlineAudio.cancelRecording()
+        }
+        if (voskState.value.isListening) {
+            voskManager.stopListening()
+        }
+        if (voiceState.value.isListening) {
+            voiceManager.stopListening()
+        }
+    }
+
     fun startVoiceInput() {
         liveRestartJob?.cancel()
         isHandsFreeListeningSuspendedByUser = false
@@ -336,10 +397,12 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         stopGeneration()
         voiceManager.stopSpeaking()
         onlineAudio.stopPlayback()
+        cancelActiveVoiceEngines(keepPausedFlag = true)
         val s = settings.value
 
-        // 1. Optional online STT if explicitly enabled
+        // 1. Optional online STT if explicitly enabled and network is reachable
         val hasSttProvider = s.onlineModeEnabled && s.onlineSttEnabled &&
+            NetworkUtils.isNetworkAvailable(app) &&
             onlineProviders.value.any { it.enabled && it.apiKey.isNotBlank() && it.sttModelName.isNotBlank() }
         if (hasSttProvider) {
             val started = onlineAudio.startRecording()
@@ -358,7 +421,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             AppDiagnostics.updateSttEngine("Vosk Hors ligne")
             viewModelScope.launch {
                 val ok = voskManager.startListening()
-                if (!ok) {
+                if (!ok && !isHandsFreeListeningSuspendedByUser && isAppInForeground) {
                     voiceManager.startListening()
                 }
             }
@@ -373,23 +436,31 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         isHandsFreeListeningSuspendedByUser = true
         if (_isRecordingOnlineStt.value) {
             _isRecordingOnlineStt.value = false
-            val recorded = onlineAudio.stopRecording()
-            if (recorded == null) {
-                voiceManager.startListening()
-                return
-            }
+            val recorded = onlineAudio.stopRecording() ?: return
             viewModelScope.launch {
                 val lang = settings.value.appLanguage
-                val res = OnlineAiClient.transcribeAudio(onlineProviders.value, recorded, lang)
-                if (res.isSuccess) {
-                    submitUserMessage(res.getOrThrow().first)
-                } else {
-                    _feedbackMessage.value = if (lang == "ar") {
-                        "التحويل الصوتي عبر الإنترنت غير متاح — العودة للإملاء المحلي."
-                    } else {
-                        "STT en ligne indisponible — retour à la dictée locale."
+                val isAr = lang.startsWith("ar")
+                try {
+                    if (!NetworkUtils.isNetworkAvailable(app)) {
+                        _feedbackMessage.value = if (isAr) {
+                            "لا يوجد اتصال بالإنترنت للتحويل الصوتي."
+                        } else {
+                            "Hors ligne : impossible d’envoyer l’audio au STT en ligne."
+                        }
+                        return@launch
                     }
-                    voiceManager.startListening()
+                    val res = OnlineAiClient.transcribeAudio(onlineProviders.value, recorded, lang)
+                    if (res.isSuccess) {
+                        submitUserMessage(res.getOrThrow().first)
+                    } else {
+                        _feedbackMessage.value = if (isAr) {
+                            "التحويل الصوتي عبر الإنترنت غير متاح — استخدم الإملاء المحلي."
+                        } else {
+                            "STT en ligne indisponible — utilise la dictée locale."
+                        }
+                    }
+                } finally {
+                    runCatching { recorded.delete() }
                 }
             }
             return
@@ -402,15 +473,12 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppForegroundChanged(inForeground: Boolean) {
         isAppInForeground = inForeground
-        if (!inForeground) {
+        if (inForeground) {
+            reminderRefreshTick.value = System.currentTimeMillis()
+        } else {
             liveRestartJob?.cancel()
             // Stop mic whenever app leaves the screen ("tant que l'app est à l'écran")
-            if (voskState.value.isListening) voskManager.stopListening()
-            if (voiceState.value.isListening) voiceManager.stopListening()
-            if (_isRecordingOnlineStt.value) {
-                _isRecordingOnlineStt.value = false
-                onlineAudio.stopRecording()
-            }
+            cancelActiveVoiceEngines(keepPausedFlag = true)
         }
     }
 
@@ -420,7 +488,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         startVoiceInput()
     }
 
-    fun stopGeneration() {
+    fun stopGeneration(beforeTimestampMs: Long? = null) {
         generationJob?.cancel()
         generationJob = null
         _isGenerating.value = false
@@ -430,21 +498,41 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         onlineAudio.stopPlayback()
         if (!partial.isNullOrBlank() && settings.value.journalEnabled) {
             val tid = currentThreadId()
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            val marker = if (isAr) "[مقاطع]" else "[interrompu]"
+            val ts = beforeTimestampMs ?: System.currentTimeMillis()
             viewModelScope.launch {
                 repo.addJournalEntry(
                     speaker = "MEMO",
-                    text = "$partial [interrompu]",
-                    source = "Local (${llmEngine.activeDisplayName ?: "modèle"})",
+                    text = "$partial $marker",
+                    source = "Local (${llmEngine.activeDisplayName ?: if (isAr) "نموذج" else "modèle"})",
+                    timestamp = ts,
                     threadId = tid,
                 )
             }
         }
     }
 
+    fun handleLaunchAction(action: String?) {
+        if (MemoLaunchContract.isSupportedAction(action)) {
+            _pendingLaunchAction.value = action
+        }
+    }
+
+    fun consumePendingLaunchAction() {
+        _pendingLaunchAction.value = null
+    }
+
     fun openLiveMode() {
         liveRestartJob?.cancel()
         consecutiveLiveSilences = 0
         consecutiveLiveBusyRetries = 0
+        synchronized(liveSessionTurns) {
+            liveSessionTurns.clear()
+            liveSessionHasPrivate = false
+        }
+        _liveSessionExchangeCount.value = 0
+        _isLivePausedBySilence.value = false
         _isLivePaused.value = false
         isHandsFreeListeningSuspendedByUser = false
         _isInteractiveVoiceOpen.value = true
@@ -464,22 +552,50 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveLiveSilences = 0
         consecutiveLiveBusyRetries = 0
         _isLivePaused.value = false
+        _isLivePausedBySilence.value = false
         isHandsFreeListeningSuspendedByUser = true
         _isInteractiveVoiceOpen.value = false
         voiceManager.setLiveModeActive(false)
         stopGeneration()
-        stopVoiceInput()
+        cancelActiveVoiceEngines()
+        voiceManager.clearStatusMessage()
         val s = settings.value
         voiceManager.updateBargeInSettings(
             enabled = s.bargeInAutoEnabled,
             sensitivity = s.bargeInSensitivity,
             allowActive = s.handsFreeEnabled,
         )
+        val turnsSnapshot = synchronized(liveSessionTurns) {
+            liveSessionTurns.toList().also { liveSessionTurns.clear() }
+        }
+        val hasPrivateSnapshot = liveSessionHasPrivate
+        liveSessionHasPrivate = false
+        _liveSessionExchangeCount.value = 0
+        if (turnsSnapshot.isNotEmpty()) {
+            val isAr = s.appLanguage.lowercase().startsWith("ar")
+            val summaryNote = LiveSessionSummaryHelper.buildSummaryNote(
+                turns = turnsSnapshot,
+                isArabic = isAr,
+                assistantName = s.assistantName,
+                hasPrivateTurn = hasPrivateSnapshot,
+            )
+            if (summaryNote != null) {
+                viewModelScope.launch {
+                    repo.saveNote(summaryNote)
+                    _feedbackMessage.value = if (isAr) {
+                        "تم حفظ ملخص الجلسة الصوتية في الملاحظات."
+                    } else {
+                        "Résumé de la session enregistré dans Fiches."
+                    }
+                }
+            }
+        }
     }
 
     fun toggleLivePause() {
         if (_isLivePaused.value) {
             _isLivePaused.value = false
+            _isLivePausedBySilence.value = false
             isHandsFreeListeningSuspendedByUser = false
             consecutiveLiveSilences = 0
             consecutiveLiveBusyRetries = 0
@@ -487,6 +603,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             startVoiceInput()
         } else {
             liveRestartJob?.cancel()
+            _isLivePausedBySilence.value = false
             _isLivePaused.value = true
             isHandsFreeListeningSuspendedByUser = true
             stopGeneration()
@@ -536,14 +653,15 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveLiveBusyRetries = 0
         _lastLiveUserText.value = text
         lastTurnStartMs = System.currentTimeMillis()
-        // Interrupt any ongoing reply before handling the new input.
-        if (_isGenerating.value) stopGeneration()
+        // Interrupt any ongoing reply before handling the new input, guaranteeing chronological timestamp order.
+        if (_isGenerating.value) stopGeneration(beforeTimestampMs = (lastTurnStartMs - 1L).coerceAtLeast(1L))
         voiceManager.stopSpeaking()
 
         generationJob = viewModelScope.launch {
             val currentSettings = settings.value
             val currentPending = _pendingAction.value
             val currentProposal = _saveProposal.value
+            val isAr = currentSettings.appLanguage.lowercase().startsWith("ar")
 
             // 1. If a Smart Save proposal is awaiting voice/text answer ("oui", "non", or inline correction!)
             if (currentProposal != null) {
@@ -558,7 +676,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         if (currentSettings.journalEnabled) {
                             appendUserJournal(text, source = "Local")
                         }
-                        val msg = if (currentSettings.appLanguage.startsWith("ar")) {
+                        val msg = if (isAr) {
                             "حسناً، لن أحفظها."
                         } else {
                             "D’accord, je ne le garde pas."
@@ -568,9 +686,13 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                     is ProposalReplyResult.Corrected -> {
-                        val autoConfirmed = FrenchDateParser.normalize(text).let {
-                            it.startsWith("oui") || it.startsWith("ok")
-                        }
+                        val normReply = FrenchDateParser.normalize(text)
+                        val autoConfirmed = normReply.startsWith("oui") ||
+                            normReply.startsWith("ok") ||
+                            normReply.startsWith("نعم") ||
+                            normReply.startsWith("تمام") ||
+                            normReply.startsWith("موافق") ||
+                            normReply.startsWith("حسنا")
                         if (currentSettings.journalEnabled) {
                             appendUserJournal(text, source = "Local")
                         }
@@ -595,7 +717,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             if (currentPending == null && isAuditVoiceCommand(normText)) {
                 val allNotes = repo.getAllNotesSync()
                 val report = MemoryAnalyzer.audit(allNotes)
-                val replyText = buildAuditVoiceReply(report)
+                val replyText = buildAuditVoiceReply(report, isAr || text.any { it in '\u0600'..'\u06FF' })
                 if (currentSettings.journalEnabled) {
                     appendUserJournal(text, source = "Local")
                 }
@@ -604,7 +726,6 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val isAr = currentSettings.appLanguage.lowercase().startsWith("ar")
             val activeUserName = currentSettings.userDisplayName.ifBlank { learnedMemoryStore.findUserName().orEmpty() }.ifBlank { null }
             val reply = engine.handleInput(
                 rawInput = text,
@@ -735,8 +856,13 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
             if (smartProposal != null && currentSettings.saveBehavior == SaveBehavior.ASK) {
                 _saveProposal.value = smartProposal
-                val reminderPart = smartProposal.formattedReminderFr?.let { " avec rappel $it" }.orEmpty()
-                val askText = "Tu veux que je le garde ? Je propose le titre « ${smartProposal.title} » dans ${smartProposal.category}$reminderPart. Réponds oui, non, ou indique une correction."
+                val askText = if (isAr) {
+                    val reminderPart = smartProposal.formattedReminderFr?.let { " مع تذكير في $it" }.orEmpty()
+                    "هل تريد أن أحفظ هذا؟ أقترح العنوان « ${smartProposal.title} » في ${smartProposal.category}$reminderPart. أجب بنعم أو لا أو اذكر التعديل."
+                } else {
+                    val reminderPart = smartProposal.formattedReminderFr?.let { " avec rappel $it" }.orEmpty()
+                    "Tu veux que je le garde ? Je propose le titre « ${smartProposal.title} » dans ${smartProposal.category}$reminderPart. Réponds oui, non, ou indique une correction."
+                }
                 if (currentSettings.journalEnabled) {
                     appendUserJournal(text, source = "Local")
                 }
@@ -756,7 +882,11 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 val directMatches = MemoryAnalyzer.selectRelevantNotes(allNotes, effectivePrompt, limit = 6)
                 val touchesPrivate = directMatches.any { it.isPrivate }
                 if (touchesPrivate) {
-                    _feedbackMessage.value = "Fiche privée détectée : aucune donnée envoyée en ligne."
+                    _feedbackMessage.value = if (isAr) {
+                        "تم اكتشاف ملاحظة خاصة: لن يتم إرسال أي بيانات عبر الإنترنت."
+                    } else {
+                        "Fiche privée détectée : aucune donnée envoyée en ligne."
+                    }
                 } else {
                     if (currentSettings.journalEnabled) {
                         appendUserJournal(text, source = "Local")
@@ -767,14 +897,14 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     val safeJournal = repo.getJournalByThreadSync(currentThreadId()).filter { !it.isPrivate }.takeLast(4)
 
                     val memoryBlock = if (safeRelevant.isEmpty()) {
-                        "Aucune fiche publique correspondante."
+                        if (isAr) "لا توجد ملاحظات عامة مطابقة." else "Aucune fiche publique correspondante."
                     } else {
                         safeRelevant.joinToString("\n") { n ->
                             "- [${FrenchDateParser.formatDayMonth(n.createdAt)}] (${n.category}) ${n.title} : ${n.content}"
                         }
                     }
                     val recentBlock = safeJournal.joinToString("\n") { t ->
-                        val who = if (t.speaker == "USER") "Utilisateur" else currentSettings.assistantName
+                        val who = if (t.speaker == "USER") (if (isAr) "المستخدم" else "Utilisateur") else currentSettings.assistantName
                         "$who : ${t.text.take(240)}"
                     }
                     val learnedSummary = learnedMemoryStore.buildSummaryPrompt()
@@ -795,13 +925,13 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     """.trimIndent()
 
                     _isGenerating.value = true
-                    _streamingReply.value = "Interrogation en ligne…"
+                    _streamingReply.value = if (isAr) "جاري الاتصال بالمساعد عبر الإنترنت…" else "Interrogation en ligne…"
                     val cascade = OnlineAiClient.chatWithCascade(activeOnlineProviders, systemInstruction, prompt)
                     _isGenerating.value = false
                     _streamingReply.value = null
 
                     if (cascade.success != null) {
-                        val src = "En ligne : ${cascade.success.providerName}"
+                        val src = if (isAr) "عبر الإنترنت : ${cascade.success.providerName}" else "En ligne : ${cascade.success.providerName}"
                         recordMemoReply(cascade.success.text, src, safeRelevant.firstOrNull()?.id, false, currentSettings.journalEnabled, userPrompt = text)
                         speakWithOptionalOnlineFallback(cascade.success.text, currentSettings)
                         return@launch
@@ -809,7 +939,11 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                         cascade.failureLog.forEach { reason ->
                             AppDiagnostics.log("API", reason, com.example.domain.DiagLevel.WARN)
                         }
-                        _feedbackMessage.value = "API en ligne en échec — bascule vers le mode local."
+                        _feedbackMessage.value = if (isAr) {
+                            "تعذرت الواجهة عبر الإنترنت — الانتقال إلى الوضع المحلي."
+                        } else {
+                            "API en ligne en échec — bascule vers le mode local."
+                        }
                     }
                 }
             }
@@ -827,11 +961,12 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (!llmEngine.isReady && activeModelFile != null) {
                     val label = LocalModelCatalog.models.find { it.fileName == activeModelFile.name }?.displayName
                         ?: activeModelFile.name.removeSuffix(".litertlm")
-                    _streamingReply.value = "Chargement de $label…"
+                    _streamingReply.value = if (isAr) "جاري تحميل $label…" else "Chargement de $label…"
                     _isGenerating.value = true
                     val loaded = llmEngine.loadModel(activeModelFile, label)
                     if (loaded.isFailure) {
-                        val err = loaded.exceptionOrNull()?.localizedMessage ?: "Erreur de chargement du modèle."
+                        val err = loaded.exceptionOrNull()?.localizedMessage
+                            ?: if (isAr) "خطأ في تحميل النموذج المحلي." else "Erreur de chargement du modèle."
                         _isGenerating.value = false
                         _streamingReply.value = null
                         recordMemoReply(err, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
@@ -936,7 +1071,8 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         journalEnabled: Boolean,
         originalUserText: String = userText,
     ) {
-        val modelLabel = llmEngine.activeDisplayName ?: "Modèle local"
+        val isAr = currentSettings.appLanguage.lowercase().startsWith("ar")
+        val modelLabel = llmEngine.activeDisplayName ?: if (isAr) "نموذج محلي" else "Modèle local"
         val sourceLabel = "Local ($modelLabel)"
         val allNotes = repo.getAllNotesSync()
         val memorySummary = MemoryAnalyzer.buildCompactMemoryContext(allNotes)
@@ -944,7 +1080,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         val recentTurns = repo.getJournalByThreadSync(currentThreadId()).takeLast(4)
 
         val memoryBlock = if (relevantNotes.isEmpty()) {
-            "Aucune fiche correspondante trouvée en mémoire."
+            if (isAr) "لا توجد ملاحظات مطابقة في الذاكرة." else "Aucune fiche correspondante trouvée en mémoire."
         } else {
             relevantNotes.joinToString("\n") { n ->
                 "- [${FrenchDateParser.formatDayMonth(n.createdAt)}] (${n.category}) ${n.title} : ${n.content}"
@@ -952,10 +1088,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val recentBlock = if (recentTurns.isEmpty()) {
-            "Début de la conversation."
+            if (isAr) "بداية المحادثة." else "Début de la conversation."
         } else {
             recentTurns.joinToString("\n") { t ->
-                val who = if (t.speaker == "USER") "Utilisateur" else currentSettings.assistantName
+                val who = if (t.speaker == "USER") (if (isAr) "المستخدم" else "Utilisateur") else currentSettings.assistantName
                 "$who : ${t.text.take(240)}"
             }
         }
@@ -996,7 +1132,8 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             }
             sentenceBuffer.finish()
 
-            val finalText = accumulated.toString().trim().ifEmpty { "Je n’ai rien noté là-dessus." }
+            val emptyFallback = if (isAr) "لم أسجل شيئاً عن هذا الموضوع." else "Je n’ai rien noté là-dessus."
+            val finalText = accumulated.toString().trim().ifEmpty { emptyFallback }
             _isGenerating.value = false
             _streamingReply.value = null
             recordMemoReply(
@@ -1014,7 +1151,11 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Exception) {
             sentenceBuffer.reset()
-            val errText = "Erreur du modèle local : ${e.localizedMessage ?: "génération interrompue"}."
+            val errText = if (isAr) {
+                "خطأ في النموذج المحلي: ${e.localizedMessage ?: "توقف التوليد"}."
+            } else {
+                "Erreur du modèle local : ${e.localizedMessage ?: "génération interrompue"}."
+            }
             _isGenerating.value = false
             _streamingReply.value = null
             recordMemoReply(errText, sourceLabel, null, false, journalEnabled, userPrompt = originalUserText)
@@ -1038,6 +1179,14 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (shortConversationCache.size > 4) {
                     shortConversationCache.removeAt(0)
                 }
+            }
+            if (_isInteractiveVoiceOpen.value) {
+                val count = synchronized(liveSessionTurns) {
+                    liveSessionTurns.add(userPrompt to text)
+                    if (isPrivate) liveSessionHasPrivate = true
+                    liveSessionTurns.size
+                }
+                _liveSessionExchangeCount.value = count
             }
             prefs.recordExchangeToday()
         }
@@ -1210,9 +1359,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         if (_saveProposal.value == null) return
         _saveProposal.value = null
         viewModelScope.launch {
-            val msg = "D’accord, je ne le garde pas."
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            val msg = if (isAr) "حسناً، لن أحفظها." else "D’accord, je ne le garde pas."
             recordMemoReply(msg, "Local", null, false, settings.value.journalEnabled)
-            voiceManager.speak(msg)
+            speakReply(msg)
         }
     }
 
@@ -1226,13 +1376,25 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val colorKey = DefaultCategories.colorKeyFor(newCategory)
             repo.saveNote(note.copy(category = newCategory, colorKey = colorKey))
-            _feedbackMessage.value = "« ${note.title} » déplacée dans $newCategory."
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) {
+                "تم نقل « ${note.title} » إلى $newCategory."
+            } else {
+                "« ${note.title} » déplacée dans $newCategory."
+            }
             _auditReport.value = MemoryAnalyzer.audit(repo.getAllNotesSync())
         }
     }
 
     fun askAiMemorySummary() {
-        submitUserMessage("Fais-moi une synthèse courte de mes fiches et signale s’il y a des priorités ou des contradictions.")
+        val isAr = settings.value.appLanguage.startsWith("ar")
+        submitUserMessage(
+            if (isAr) {
+                "أعطني ملخصاً قصيراً لملاحظاتي ونبّهني إذا كانت هناك أولويات أو تناقضات."
+            } else {
+                "Fais-moi une synthèse courte de mes fiches et signale s’il y a des priorités ou des contradictions."
+            }
+        )
     }
 
     private suspend fun saveProposalAsNote(
@@ -1241,6 +1403,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         userText: String?,
     ) {
         _saveProposal.value = null
+        val isAr = settings.value.appLanguage.startsWith("ar")
         val colorKey = DefaultCategories.colorKeyFor(proposal.category)
         val noteId = repo.saveNote(
             MemoNoteEntity(
@@ -1257,19 +1420,43 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 ReminderScheduler.scheduleReminder(app, noteId, proposal.title, proposal.content, trig)
             }
         }
-        val remSuffix = proposal.formattedReminderFr?.let { " (rappel $it)" }.orEmpty()
-        val msg = "C’est gardé dans ${proposal.category} : « ${proposal.title} »$remSuffix."
+        val msg = if (isAr) {
+            val remSuffix = proposal.formattedReminderFr?.let { " (تذكير $it)" }.orEmpty()
+            "تم الحفظ في ${proposal.category} : « ${proposal.title} »$remSuffix."
+        } else {
+            val remSuffix = proposal.formattedReminderFr?.let { " (rappel $it)" }.orEmpty()
+            "C’est gardé dans ${proposal.category} : « ${proposal.title} »$remSuffix."
+        }
         if (journalEnabled && !userText.isNullOrBlank()) {
             appendUserJournal(userText, source = "Local", linkedNoteId = noteId)
         }
         recordMemoReply(msg, "Local", noteId, false, journalEnabled)
-        voiceManager.speak(msg)
+        speakReply(msg)
     }
 
     private fun isAuditVoiceCommand(norm: String): Boolean =
-        Regex("""\b(doublons?|contradictions?|analyse mes fiches|propose un classement|organise mes fiches|range mes fiches)\b""").containsMatchIn(norm)
+        Regex("""\b(doublons?|contradictions?|analyse mes fiches|propose un classement|organise mes fiches|range mes fiches)\b""").containsMatchIn(norm) ||
+            Regex("""(التكرارات|ملاحظات مكرره|التناقضات|حلل ملاحظاتي|نظم ملاحظاتي|رتب ملاحظاتي|تدقيق الملاحظات)""")
+                .containsMatchIn(norm.replace('ة', 'ه').replace('ى', 'ي'))
 
-    private fun buildAuditVoiceReply(report: MemoryAuditReport): String {
+    private fun buildAuditVoiceReply(report: MemoryAuditReport, isArabic: Boolean = false): String {
+        if (isArabic) {
+            val parts = mutableListOf<String>()
+            if (report.duplicates.isEmpty() && report.reclassifications.isEmpty() && report.contradictions.isEmpty()) {
+                return "كل ملاحظاتك منظمة ومرتبة بشكل جيد، دون أي تكرار أو تناقض."
+            }
+            if (report.duplicates.isNotEmpty()) {
+                parts.add("رصدت ${report.duplicates.size} تكرارات محتملة.")
+            }
+            if (report.reclassifications.isNotEmpty()) {
+                parts.add("يمكن إعادة تصنيف ${report.reclassifications.size} ملاحظات من متنوع.")
+            }
+            if (report.contradictions.isNotEmpty()) {
+                parts.add("هناك ${report.contradictions.size} تناقضات محتملة للمراجعة.")
+            }
+            parts.add("افتح الملاحظات ثم تحليل الذاكرة لاعتماد كل تغيير.")
+            return parts.joinToString(" ")
+        }
         val parts = mutableListOf(report.summaryFr)
         if (report.duplicates.isNotEmpty()) {
             parts.add("J’ai repéré ${report.duplicates.size} doublon(s) possible(s).")
@@ -1345,6 +1532,62 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestOpenNote(noteId: Long) {
+        _pendingNoteIdToOpen.value = noteId
+    }
+
+    fun consumePendingNoteToOpen() {
+        _pendingNoteIdToOpen.value = null
+    }
+
+    fun togglePinNote(note: MemoNoteEntity) {
+        viewModelScope.launch {
+            val nextPinned = !note.isPinned
+            repo.saveNote(note.copy(isPinned = nextPinned, updatedAt = System.currentTimeMillis()))
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) {
+                if (nextPinned) "تم تثبيت « ${note.title} »." else "تم إلغاء التثبيت."
+            } else {
+                if (nextPinned) "« ${note.title} » épinglée." else "Fiche désépinglée."
+            }
+        }
+    }
+
+    fun createTemplateAndOpen(item: QuickActionItem) {
+        viewModelScope.launch {
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            val cat = item.templateCategory.ifBlank { "Tâches" }
+            val savedId = repo.saveNote(
+                MemoNoteEntity(
+                    title = item.templateTitle(isAr),
+                    content = item.templateContent(isAr),
+                    category = cat,
+                    colorKey = DefaultCategories.colorKeyFor(cat),
+                )
+            )
+            _pendingNoteIdToOpen.value = savedId
+        }
+    }
+
+    fun discussNote(note: MemoNoteEntity) {
+        val isAr = settings.value.appLanguage.startsWith("ar")
+        val excerpt = note.content.trim().take(280)
+        val prompt = if (isAr) {
+            if (excerpt.isNotEmpty() && excerpt != note.title.trim()) {
+                "لنتحدث عن ملاحظتي « ${note.title} » (${note.category}): $excerpt"
+            } else {
+                "لنتحدث عن ملاحظتي « ${note.title} » (${note.category}). ساعدني في تلخيصها أو تنظيم خطواتها."
+            }
+        } else {
+            if (excerpt.isNotEmpty() && excerpt != note.title.trim()) {
+                "Parlons de ma fiche « ${note.title} » (${note.category}) : $excerpt"
+            } else {
+                "Parlons de ma fiche « ${note.title} » (${note.category}). Aide-moi à l'organiser ou la développer."
+            }
+        }
+        submitUserMessage(prompt)
+    }
+
     fun shareText(text: String) {
         val isAr = settings.value.appLanguage.startsWith("ar")
         val (ok, msg) = DeviceActionHelper.shareText(app, text, isAr)
@@ -1388,6 +1631,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearJournal() {
+        clearConversationCache()
         viewModelScope.launch {
             repo.clearThread(currentThreadId())
             val isAr = settings.value.appLanguage.startsWith("ar")
@@ -1396,6 +1640,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createNewThread() {
+        clearConversationCache()
         viewModelScope.launch {
             val isAr = settings.value.appLanguage.startsWith("ar")
             val title = if (isAr) "محادثة جديدة" else "Nouvelle discussion"
@@ -1407,6 +1652,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectThread(threadId: Long) {
+        if (threadId != currentThreadId()) {
+            clearConversationCache()
+        }
         viewModelScope.launch {
             prefs.setActiveThreadId(threadId)
             _pendingAction.value = null
@@ -1421,14 +1669,20 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteThread(threadId: Long) {
+        val deletingCurrent = currentThreadId() == threadId
+        if (deletingCurrent) {
+            clearConversationCache()
+        }
         viewModelScope.launch {
             repo.deleteThread(threadId)
             val remaining = threads.value.filter { it.id != threadId }
             val fallbackId = remaining.firstOrNull()?.id ?: repo.ensureDefaultThread(
                 if (settings.value.appLanguage.startsWith("ar")) "المحادثة الرئيسية" else "Discussion principale"
             )
-            if (currentThreadId() == threadId) {
+            if (deletingCurrent) {
                 prefs.setActiveThreadId(fallbackId)
+                _pendingAction.value = null
+                _saveProposal.value = null
             }
         }
     }
@@ -1462,7 +1716,7 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 appendUserJournal(userLabel, "Rituel")
             }
             recordMemoReply(replyText, "Rituel", null, false, s.journalEnabled, userPrompt = userLabel)
-            voiceManager.speak(replyText)
+            speakReply(replyText)
         }
     }
 
@@ -1696,16 +1950,26 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun speakWithOptionalOnlineFallback(text: String, currentSettings: MemoSettings) {
-        if (!currentSettings.ttsEnabled) return
-        if (currentSettings.onlineModeEnabled && currentSettings.onlineTtsEnabled) {
-            val outFile = File(app.cacheDir, "tts_online.mp3")
+        if (!currentSettings.ttsEnabled) {
+            if (_isInteractiveVoiceOpen.value && !_isLivePaused.value && !isHandsFreeListeningSuspendedByUser) {
+                scheduleLiveResume(delayMs = 900L)
+            }
+            return
+        }
+        if (currentSettings.onlineModeEnabled && currentSettings.onlineTtsEnabled && NetworkUtils.isNetworkAvailable(app)) {
+            val outFile = File(app.cacheDir, "tts_online_${System.currentTimeMillis()}.mp3")
             val res = OnlineAiClient.synthesizeSpeechToFile(onlineProviders.value, text, outFile)
             if (res.isSuccess) {
-                onlineAudio.playAudioFile(outFile)
+                onlineAudio.playAudioFile(outFile) {
+                    runCatching { outFile.delete() }
+                    voiceManager.onSpeakingFinished?.invoke()
+                }
                 return
+            } else {
+                runCatching { outFile.delete() }
             }
         }
-        voiceManager.speak(text)
+        speakReply(text)
     }
 
     // Vosk, Hands-free, Semantic Search (Étape 5)

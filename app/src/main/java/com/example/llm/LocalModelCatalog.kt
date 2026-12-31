@@ -12,6 +12,7 @@ data class LocalModelSpec(
     val approxSizeLabel: String,
     val minRamGb: Int,
     val summaryFr: String,
+    val summaryAr: String = summaryFr,
     val mayRequireHfToken: Boolean = false,
 )
 
@@ -19,6 +20,7 @@ data class RamAdvice(
     val totalRamGb: Double,
     val recommendedModelIds: List<String>,
     val headlineFr: String,
+    val headlineAr: String = headlineFr,
 )
 
 object LocalModelCatalog {
@@ -31,6 +33,7 @@ object LocalModelCatalog {
             approxSizeLabel = "~2,3 Go",
             minRamGb = 6,
             summaryFr = "Public (sans jeton). Idéal avec 6 Go de RAM ou plus, meilleure compréhension en français.",
+            summaryAr = "متاح مباشرة دون رمز. مثالي لهواتف 6 غيغابايت رام فأكثر مع فهم ممتاز.",
             mayRequireHfToken = false,
         ),
         LocalModelSpec(
@@ -41,6 +44,7 @@ object LocalModelCatalog {
             approxSizeLabel = "~550 Mo",
             minRamGb = 4,
             summaryFr = "Léger et équilibré (4 Go+ RAM). Nécessite d’accepter la licence Gemma + jeton Hugging Face.",
+            summaryAr = "خفيف ومتوازن (4 غيغابايت+ رام). يتطلب قبول رخصة Gemma مع رمز Hugging Face.",
             mayRequireHfToken = true,
         ),
         LocalModelSpec(
@@ -51,6 +55,7 @@ object LocalModelCatalog {
             approxSizeLabel = "~330 Mo",
             minRamGb = 3,
             summaryFr = "Très compact et rapide pour les téléphones modestes (moins de 6 Go de RAM).",
+            summaryAr = "صغير جداً وسريع للهواتف المتوسطة (أقل من 6 غيغابايت رام).",
             mayRequireHfToken = false,
         ),
     )
@@ -66,12 +71,14 @@ object LocalModelCatalog {
                 totalRamGb = gb,
                 recommendedModelIds = listOf("gemma-4-e2b"),
                 headlineFr = "$rounded Go de RAM détectés — conseil : Gemma 4 E2B",
+                headlineAr = "تم رصد $rounded غيغابايت رام — المقترح: Gemma 4 E2B",
             )
         } else {
             RamAdvice(
                 totalRamGb = gb,
                 recommendedModelIds = listOf("gemma-3-1b", "qwen3-0.6b"),
                 headlineFr = "$rounded Go de RAM détectés — conseil : Gemma 3 1B ou Qwen3 0.6B",
+                headlineAr = "تم رصد $rounded غيغابايت رام — المقترح: Gemma 3 1B أو Qwen3 0.6B",
             )
         }
     }

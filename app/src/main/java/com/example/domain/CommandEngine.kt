@@ -291,25 +291,27 @@ class CommandEngine(private val repository: MemoRepository) {
             )
         }
 
-        // 8. Reminder creation (ALWAYS repeats understood date before saving, supports DAILY / WEEKLY!)
-        extractReminderBody(input, norm)?.let { body ->
+        // 8. Reminder creation (ALWAYS repeats understood date before saving, supports DAILY / WEEKLY in FR & AR!)
+        (extractReminderBody(input, norm) ?: extractReminderBodyAr(input, arNorm))?.let { body ->
+            val useAr = replyInAr || isAr
             val (recurrenceRule, strippedBody) = extractRecurrenceRule(body)
             val parsed = FrenchDateParser.parse(strippedBody)
                 ?: return CommandReply(
-                    if (replyInAr) "لم أفهم تاريخ التذكير. جرب مثلاً: « rappelle-moi demain à 10h »."
+                    if (useAr) "لم أفهم تاريخ التذكير. جرب مثلاً: « ذكرني غداً الساعة 10 » أو « ذكرني بعد ساعة »."
                     else "Je n’ai pas compris la date du rappel. Essaie par exemple : « rappelle-moi demain à 10h d’appeler le dentiste » ou « chaque jour à 8h de prendre mes vitamines »."
                 )
-            val cleanContent = parsed.cleanedText.ifBlank { if (replyInAr) "تذكير" else "Rappel" }
+            val cleanContent = parsed.cleanedText.ifBlank { if (useAr) "تذكير" else "Rappel" }
             val title = buildShortTitle(cleanContent)
             val category = guessCategory(cleanContent)
+            val displayDate = if (useAr) FrenchDateParser.formatArabicDateTime(parsed.epochMillis) else parsed.formattedFr
             val freqLabel = when (recurrenceRule) {
-                "DAILY" -> if (replyInAr) " (يومياً)" else " (chaque jour)"
-                "WEEKLY" -> if (replyInAr) " (أسبوعياً)" else " (chaque semaine)"
+                "DAILY" -> if (useAr) " (يومياً)" else " (chaque jour)"
+                "WEEKLY" -> if (useAr) " (أسبوعياً)" else " (chaque semaine)"
                 else -> ""
             }
             return CommandReply(
-                text = if (replyInAr) {
-                    "فهمت: « $title » بتاريخ ${parsed.formattedFr}$freqLabel. هل تؤكد إنشاء هذا التذكير؟"
+                text = if (useAr) {
+                    "فهمت: « $title » في $displayDate$freqLabel. هل تؤكد إنشاء هذا التذكير؟"
                 } else {
                     "J’ai compris : « $title » pour ${parsed.formattedFr}$freqLabel. Tu confirmes que je crée ce rappel ?"
                 },
@@ -318,7 +320,7 @@ class CommandEngine(private val repository: MemoRepository) {
                     content = cleanContent,
                     category = category,
                     reminderAt = parsed.epochMillis,
-                    formattedDateFr = parsed.formattedFr,
+                    formattedDateFr = displayDate,
                     recurrenceRule = recurrenceRule,
                 ),
             )
@@ -670,6 +672,20 @@ class CommandEngine(private val repository: MemoRepository) {
         return null
     }
 
+    private fun extractReminderBodyAr(original: String, arNorm: String): String? {
+        val prefixes = listOf(
+            "ذكرني بـ", "ذكرني ب ", "ذكرني ان ", "ذكرني ",
+            "ذكري ", "نبهني ب ", "نبهني ",
+            "اضف تذكير ", "تذكير : ", "تذكير: ", "تذكير ",
+        )
+        for (p in prefixes) {
+            if (arNorm.startsWith(p)) {
+                return original.drop(p.length).trim(' ', ':', ',', '-', '،')
+            }
+        }
+        return null
+    }
+
     private fun extractNoteBody(original: String, norm: String): String? {
         val prefixes = listOf(
             "note ca : ", "note ca: ", "note ca ",
@@ -733,6 +749,10 @@ class CommandEngine(private val repository: MemoRepository) {
     }
 
     private fun extractRecurrenceRule(rawBody: String): Pair<String, String> {
+        val hasDayKeywordRegex = Regex(
+            """\b(demain|aujourd|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d)\b|(اليوم|غد|بكر|بعد)""",
+            RegexOption.IGNORE_CASE,
+        )
         val dailyPatterns = listOf(
             Regex("""\b(chaque\s+jour|tous\s+les\s+jours|quotidiennement|chaque\s+matin|chaque\s+soir)\b""", RegexOption.IGNORE_CASE),
             Regex("""(كل\s+يوم|يوميا|يومياً)"""),
@@ -740,8 +760,10 @@ class CommandEngine(private val repository: MemoRepository) {
         for (regex in dailyPatterns) {
             if (regex.containsMatchIn(rawBody)) {
                 val cleaned = rawBody.replace(regex, " ").replace(Regex("\\s+"), " ").trim()
-                val withFallback = if (Regex("""\b(demain|aujourd|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+                val withFallback = if (hasDayKeywordRegex.containsMatchIn(cleaned)) {
                     cleaned
+                } else if (containsArabic(rawBody)) {
+                    "اليوم $cleaned"
                 } else {
                     "aujourd'hui $cleaned"
                 }
@@ -755,8 +777,10 @@ class CommandEngine(private val repository: MemoRepository) {
         for (regex in weeklyPatterns) {
             if (regex.containsMatchIn(rawBody)) {
                 val cleaned = rawBody.replace(regex, " ").replace(Regex("\\s+"), " ").trim()
-                val withFallback = if (Regex("""\b(demain|aujourd|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+                val withFallback = if (hasDayKeywordRegex.containsMatchIn(cleaned)) {
                     cleaned
+                } else if (containsArabic(rawBody)) {
+                    "اليوم $cleaned"
                 } else {
                     "aujourd'hui $cleaned"
                 }

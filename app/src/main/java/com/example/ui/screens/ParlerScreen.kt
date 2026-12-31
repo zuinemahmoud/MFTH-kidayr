@@ -19,6 +19,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -45,9 +47,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
@@ -95,6 +99,9 @@ import com.example.data.CompanionMood
 import com.example.data.JournalEntryEntity
 import com.example.domain.FriendCompanionHelper
 import com.example.domain.PendingAction
+import com.example.domain.QuickActionItem
+import com.example.domain.QuickActionKind
+import com.example.domain.QuickActionsCatalog
 import com.example.domain.SaveProposal
 import com.example.llm.LlmEngineState
 import com.example.ui.components.CompanionProfileSheet
@@ -102,6 +109,7 @@ import com.example.ui.components.DailyMoodOption
 import com.example.ui.components.DailyMoodRitualCard
 import com.example.ui.components.DebugDiagnosticsSheet
 import com.example.ui.components.InteractiveVoiceOverlay
+import com.example.ui.components.QuickActionsLibrarySheet
 import com.example.ui.components.ThreadsSheet
 import com.example.ui.components.VoiceLibrarySheet
 import com.example.voice.TtsVoiceItem
@@ -135,6 +143,8 @@ fun ParlerScreen(
     onMoodSelected: (CompanionMood) -> Unit = {},
     onSetInteractiveVoiceOpen: (Boolean) -> Unit,
     isLivePaused: Boolean = false,
+    isLivePausedBySilence: Boolean = false,
+    liveSessionExchangeCount: Int = 0,
     lastLiveUserText: String = "",
     onOpenLiveMode: () -> Unit = { onSetInteractiveVoiceOpen(true) },
     onCloseLiveMode: () -> Unit = { onSetInteractiveVoiceOpen(false) },
@@ -175,18 +185,37 @@ fun ParlerScreen(
     onToggleAutoBargeIn: (Boolean) -> Unit = {},
     onSelectDailyMood: (DailyMoodOption) -> Unit = {},
     onShareText: (String) -> Unit = {},
+    activeNoteCount: Int = 0,
+    ttsSpeechRate: Float = 1.0f,
+    ttsPitch: Float = 1.0f,
+    onTtsRateChange: (Float) -> Unit = {},
+    onTtsPitchChange: (Float) -> Unit = {},
+    onOpenLinkedNote: (Long) -> Unit = {},
+    onOpenNewNote: () -> Unit = {},
+    onOpenMemoryAudit: () -> Unit = {},
+    onCreateTemplateNote: (QuickActionItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var draft by remember { mutableStateOf("") }
     var showVoiceLibrary by remember { mutableStateOf(false) }
+    var showQuickActions by remember { mutableStateOf(false) }
     var showDebugSheet by remember { mutableStateOf(false) }
     var showCompanionProfile by remember { mutableStateOf(false) }
     var showThreadsSheet by remember { mutableStateOf(false) }
     var pendingInteractiveStart by remember { mutableStateOf(false) }
-    val todayKey = remember {
+    val todayKey = remember(journalEntries.size, lastMoodDate) {
         java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+    }
+    fun executeQuickAction(item: QuickActionItem) {
+        when (item.kind) {
+            QuickActionKind.SEND_PROMPT -> onSendText(item.prompt(isArabic))
+            QuickActionKind.OPEN_NEW_NOTE -> onOpenNewNote()
+            QuickActionKind.OPEN_VOICE_LIBRARY -> showVoiceLibrary = true
+            QuickActionKind.OPEN_MEMORY_AUDIT -> onOpenMemoryAudit()
+            QuickActionKind.CREATE_TEMPLATE_NOTE -> onCreateTemplateNote(item)
+        }
     }
     val listState = rememberLazyListState()
     val companionInitial = remember(assistantName) {
@@ -624,6 +653,7 @@ fun ParlerScreen(
                                     assistantName = assistantName,
                                     text = entry.text,
                                     source = entry.source,
+                                    linkedNoteId = entry.linkedNoteId,
                                     isStreaming = false,
                                     isArabic = isArabic,
                                     onReplay = { onReplayMessage(entry.text) },
@@ -633,6 +663,7 @@ fun ParlerScreen(
                                     },
                                     onSaveNote = { onSaveMessageAsNote(entry.text) },
                                     onShare = { onShareText(entry.text) },
+                                    onOpenLinkedNote = onOpenLinkedNote,
                                 )
                             }
                         }
@@ -808,6 +839,59 @@ fun ParlerScreen(
                 }
             }
 
+            // Quick Actions Strip (interconnecting Chat, Notes, Voice Library & System Shortcuts)
+            if (!minimalistLaunchMode && pendingAction == null && saveProposal == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = { showQuickActions = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.testTag("open_quick_actions_library"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (isArabic) "المكتبة" else "Actions",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                    QuickActionsCatalog.stripShortcuts().forEach { shortcut ->
+                        Surface(
+                            onClick = { executeQuickAction(shortcut) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.testTag("quick_strip_${shortcut.id}"),
+                        ) {
+                            Text(
+                                text = shortcut.title(isArabic),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             // ChatGPT-style Floating Pill Composer
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -971,6 +1055,8 @@ fun ParlerScreen(
                 lastUserTranscript = lastLiveUserText,
                 engineBadgeLabel = engineBadge,
                 isPaused = isLivePaused,
+                isPausedBySilence = isLivePausedBySilence,
+                sessionExchangeCount = liveSessionExchangeCount,
                 handsFreeEnabled = handsFreeEnabled,
                 bargeInAutoEnabled = bargeInAutoEnabled,
                 isArabic = isArabic,
@@ -986,9 +1072,22 @@ fun ParlerScreen(
                     }
                 },
                 onOpenVoiceLibrary = { showVoiceLibrary = true },
+                onSaveLastReply = { reply ->
+                    onSaveMessageAsNote(reply)
+                    onShowFeedback(if (isArabic) "تم الحفظ في الملاحظات." else "Réponse enregistrée en fiche.")
+                },
                 onClose = onCloseLiveMode,
             )
         }
+    }
+
+    if (showQuickActions) {
+        QuickActionsLibrarySheet(
+            isArabic = isArabic,
+            assistantName = assistantName,
+            onDismiss = { showQuickActions = false },
+            onSelectAction = ::executeQuickAction,
+        )
     }
 
     if (showVoiceLibrary) {
@@ -996,6 +1095,10 @@ fun ParlerScreen(
             voiceState = voiceState,
             isArabic = isArabic,
             assistantName = assistantName,
+            ttsSpeechRate = ttsSpeechRate,
+            ttsPitch = ttsPitch,
+            onTtsRateChange = onTtsRateChange,
+            onTtsPitchChange = onTtsPitchChange,
             onDismiss = { showVoiceLibrary = false },
             onSelectVoice = onSelectVoice,
             onPreviewVoice = onPreviewVoice,
@@ -1044,6 +1147,8 @@ fun ParlerScreen(
             llmState = llmState,
             isArabic = isArabic,
             assistantName = assistantName,
+            activeNoteCount = activeNoteCount,
+            threadsCount = threads.size,
             onDismiss = { showDebugSheet = false },
             onTestTts = {
                 val sample = if (isArabic) {
@@ -1090,12 +1195,14 @@ private fun AssistantEditorialMessage(
     assistantName: String,
     text: String,
     source: String,
+    linkedNoteId: Long? = null,
     isStreaming: Boolean,
     isArabic: Boolean,
     onReplay: (() -> Unit)?,
     onCopy: (() -> Unit)?,
     onSaveNote: (() -> Unit)?,
     onShare: (() -> Unit)? = null,
+    onOpenLinkedNote: ((Long) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1142,7 +1249,7 @@ private fun AssistantEditorialMessage(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            if (!isStreaming && (onReplay != null || onCopy != null || onSaveNote != null)) {
+            if (!isStreaming && (onReplay != null || onCopy != null || onSaveNote != null || (linkedNoteId != null && onOpenLinkedNote != null))) {
                 Row(
                     modifier = Modifier.padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1186,6 +1293,33 @@ private fun AssistantEditorialMessage(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
+                        }
+                    }
+                    if (linkedNoteId != null && onOpenLinkedNote != null) {
+                        Surface(
+                            onClick = { onOpenLinkedNote(linkedNoteId) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.testTag("open_linked_note_$linkedNoteId"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.StickyNote2,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (isArabic) "عرض الملاحظة" else "Voir la fiche",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
                         }
                     }
                 }

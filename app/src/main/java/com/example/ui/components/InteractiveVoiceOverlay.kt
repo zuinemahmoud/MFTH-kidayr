@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
@@ -100,6 +101,8 @@ fun InteractiveVoiceOverlay(
     lastUserTranscript: String = "",
     engineBadgeLabel: String = "",
     isPaused: Boolean = false,
+    isPausedBySilence: Boolean = false,
+    sessionExchangeCount: Int = 0,
     handsFreeEnabled: Boolean,
     bargeInAutoEnabled: Boolean = true,
     isArabic: Boolean,
@@ -108,6 +111,7 @@ fun InteractiveVoiceOverlay(
     onTogglePause: () -> Unit = {},
     onTapOrb: () -> Unit,
     onOpenVoiceLibrary: () -> Unit,
+    onSaveLastReply: ((String) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val isSpeaking = voiceState.isSpeaking
@@ -308,7 +312,15 @@ fun InteractiveVoiceOverlay(
                                         .background(accentColor),
                                 )
                                 Text(
-                                    text = subtitleEngine,
+                                    text = if (sessionExchangeCount > 0) {
+                                        if (isArabic) {
+                                            "$subtitleEngine · $sessionExchangeCount تبادل (ملخص تلقائي)"
+                                        } else {
+                                            "$subtitleEngine · $sessionExchangeCount échange(s) (résumé auto)"
+                                        }
+                                    } else {
+                                        subtitleEngine
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -465,6 +477,7 @@ fun InteractiveVoiceOverlay(
                     // Animated state headline
                     val statusHeadline = if (isArabic) {
                         when {
+                            isPaused && isPausedBySilence -> "وقفة هادئة · المس للتحدث"
                             isPaused -> "متوقف مؤقتاً · المس للاستئناف"
                             isSpeaking -> "$assistantName يتحدث… المس للمقاطعة"
                             isThinking -> "يفكر…"
@@ -474,6 +487,7 @@ fun InteractiveVoiceOverlay(
                         }
                     } else {
                         when {
+                            isPaused && isPausedBySilence -> "Pause silencieuse · touche pour reparler"
                             isPaused -> "En pause · touche pour reprendre"
                             isSpeaking -> "$assistantName parle… touche pour interrompre"
                             isThinking -> "Réflexion rapide…"
@@ -612,6 +626,21 @@ fun InteractiveVoiceOverlay(
                                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(if (isArabic) "إعادة المحاولة" else "Réessayer")
+                                    }
+                                } else if (onSaveLastReply != null && !lastReply.isNullOrBlank() && activeTranscript.isBlank() && streamingReply.isNullOrBlank()) {
+                                    FilledTonalButton(
+                                        onClick = { onSaveLastReply(lastReply) },
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("interactive_save_reply_button"),
+                                    ) {
+                                        Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isArabic) "حفظ كملاحظة" else "Garder en fiche")
                                     }
                                 }
                             }

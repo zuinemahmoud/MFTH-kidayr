@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
@@ -30,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +86,11 @@ fun PostItNoteCard(
     note: MemoNoteEntity,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isArabic: Boolean = false,
     onToggleChecklistItem: ((MemoNoteEntity, Int) -> Unit)? = null,
     onShareNote: ((MemoNoteEntity) -> Unit)? = null,
+    onTogglePin: ((MemoNoteEntity) -> Unit)? = null,
+    onDiscussNote: ((MemoNoteEntity) -> Unit)? = null,
 ) {
     val isDark = LocalIsDarkTheme.current
     val palette = postItPaletteFor(note.colorKey)
@@ -134,7 +139,7 @@ fun PostItNoteCard(
                     if (note.isPrivate) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
-                            contentDescription = "Fiche privée",
+                            contentDescription = if (isArabic) "ملاحظة خاصة" else "Fiche privée",
                             tint = subtleText,
                             modifier = Modifier.size(14.dp),
                         )
@@ -142,7 +147,7 @@ fun PostItNoteCard(
                     if (note.isPinned) {
                         Icon(
                             imageVector = Icons.Filled.PushPin,
-                            contentDescription = "Fiche épinglée",
+                            contentDescription = if (isArabic) "ملاحظة مثبتة" else "Fiche épinglée",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
@@ -164,23 +169,28 @@ fun PostItNoteCard(
             if (checklistItems.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    checklistItems.take(4).forEach { item ->
+                    checklistItems.take(3).forEach { item ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
                                 .then(
                                     if (onToggleChecklistItem != null) {
                                         Modifier.clickable { onToggleChecklistItem(note, item.lineIndex) }
                                     } else Modifier
                                 )
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 4.dp),
                         ) {
                             Icon(
                                 imageVector = if (item.isChecked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                                contentDescription = if (item.isChecked) "Fait" else "À faire",
+                                contentDescription = if (item.isChecked) {
+                                    if (isArabic) "تم" else "Fait"
+                                } else {
+                                    if (isArabic) "مطلوب" else "À faire"
+                                },
                                 tint = if (item.isChecked) MaterialTheme.colorScheme.primary else subtleText,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -196,7 +206,7 @@ fun PostItNoteCard(
                     }
                     ChecklistHelper.progressSummary(note.content)?.let { summary ->
                         Text(
-                            text = if (checklistItems.size > 4) "$summary • +${checklistItems.size - 4}" else summary,
+                            text = if (checklistItems.size > 3) "$summary • +${checklistItems.size - 3}" else summary,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -285,20 +295,50 @@ fun PostItNoteCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = subtleText.copy(alpha = 0.8f),
                 )
-                if (onShareNote != null) {
-                    IconButton(
-                        onClick = { onShareNote(note) },
-                        modifier = Modifier.testTag("note_share_${note.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "Partager",
-                            tint = subtleText,
-                            modifier = Modifier.size(16.dp),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onTogglePin != null) {
+                        IconButton(
+                            onClick = { onTogglePin(note) },
+                            modifier = Modifier.testTag("note_pin_${note.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = if (isArabic) {
+                                    if (note.isPinned) "إلغاء التثبيت" else "تثبيت"
+                                } else {
+                                    if (note.isPinned) "Désépingler" else "Épingler"
+                                },
+                                tint = if (note.isPinned) MaterialTheme.colorScheme.primary else subtleText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
-                } else {
-                    Spacer(modifier = Modifier.width(12.dp))
+                    if (onDiscussNote != null) {
+                        IconButton(
+                            onClick = { onDiscussNote(note) },
+                            modifier = Modifier.testTag("note_discuss_${note.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Forum,
+                                contentDescription = if (isArabic) "مناقشة الملاحظة" else "Parler de cette fiche",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (onShareNote != null) {
+                        IconButton(
+                            onClick = { onShareNote(note) },
+                            modifier = Modifier.testTag("note_share_${note.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = if (isArabic) "مشاركة" else "Partager",
+                                tint = subtleText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

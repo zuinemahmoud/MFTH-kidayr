@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.speech.tts.Voice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,11 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -32,6 +35,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -50,6 +55,7 @@ import com.example.voice.OfflinePackStatus
 import com.example.voice.SttPackInfo
 import com.example.voice.TtsVoiceItem
 import com.example.voice.VoiceUiState
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -57,6 +63,10 @@ fun VoiceLibrarySheet(
     voiceState: VoiceUiState,
     isArabic: Boolean,
     assistantName: String,
+    ttsSpeechRate: Float? = null,
+    ttsPitch: Float? = null,
+    onTtsRateChange: ((Float) -> Unit)? = null,
+    onTtsPitchChange: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSelectVoice: (TtsVoiceItem) -> Unit,
     onPreviewVoice: (TtsVoiceItem) -> Unit,
@@ -68,13 +78,31 @@ fun VoiceLibrarySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val activeLang = if (isArabic) "ar" else "fr"
     var showAllLanguages by remember { mutableStateOf(false) }
+    var offlineOnly by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val displayedVoices = remember(voiceState.availableVoices, showAllLanguages, activeLang) {
-        if (showAllLanguages) {
+    val offlineInstalledCount = remember(voiceState.availableVoices) {
+        voiceState.availableVoices.count { it.isOffline && it.isInstalled }
+    }
+
+    val displayedVoices = remember(voiceState.availableVoices, showAllLanguages, offlineOnly, searchQuery, activeLang) {
+        val byLang = if (showAllLanguages) {
             voiceState.availableVoices
         } else {
             val filtered = voiceState.availableVoices.filter { it.languageCode == activeLang }
             filtered.ifEmpty { voiceState.availableVoices }
+        }
+        val byOffline = if (offlineOnly) byLang.filter { it.isOffline } else byLang
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            byOffline
+        } else {
+            byOffline.filter {
+                it.displayName.lowercase().contains(q) ||
+                    it.localeTag.lowercase().contains(q) ||
+                    it.localeDisplay.lowercase().contains(q) ||
+                    it.languageCode.lowercase().contains(q)
+            }
         }
     }
 
@@ -87,7 +115,7 @@ fun VoiceLibrarySheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -110,9 +138,9 @@ fun VoiceLibrarySheet(
                         )
                         Text(
                             text = if (isArabic) {
-                                "${voiceState.availableVoices.size} صوت متاح في أندرويد"
+                                "${voiceState.availableVoices.size} صوت · $offlineInstalledCount دون إنترنت"
                             } else {
-                                "${voiceState.availableVoices.size} voix Android détectées"
+                                "${voiceState.availableVoices.size} voix détectées · $offlineInstalledCount hors ligne"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -130,7 +158,7 @@ fun VoiceLibrarySheet(
                 }
             }
 
-            // Direct download buttons for Android TTS voices
+            // Direct download button for Android TTS voices
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -163,9 +191,30 @@ fun VoiceLibrarySheet(
                 }
             }
 
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(if (isArabic) "ابحث بالاسم أو اللغة…" else "Filtrer par nom ou langue…")
+                },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = if (isArabic) "مسح" else "Effacer")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_library_search_input"),
+            )
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 FilterChip(
                     selected = !showAllLanguages,
@@ -175,14 +224,66 @@ fun VoiceLibrarySheet(
                 FilterChip(
                     selected = showAllLanguages,
                     onClick = { showAllLanguages = true },
-                    label = { Text(if (isArabic) "كل اللغات (${voiceState.availableVoices.size})" else "Toutes les langues (${voiceState.availableVoices.size})") },
+                    label = { Text(if (isArabic) "كل اللغات (${voiceState.availableVoices.size})" else "Toutes (${voiceState.availableVoices.size})") },
                 )
+                FilterChip(
+                    selected = offlineOnly,
+                    onClick = { offlineOnly = !offlineOnly },
+                    label = { Text(if (isArabic) "دون إنترنت فقط" else "Hors ligne") },
+                    modifier = Modifier.testTag("voice_offline_filter_chip"),
+                )
+            }
+
+            if (ttsSpeechRate != null && ttsPitch != null && onTtsRateChange != null && onTtsPitchChange != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = String.format(Locale.FRANCE, if (isArabic) "السرعة: %.2f×" else "Vitesse : %.2f×", ttsSpeechRate),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                text = String.format(Locale.FRANCE, if (isArabic) "النبرة: %.2f" else "Hauteur : %.2f", ttsPitch),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Slider(
+                                value = ttsSpeechRate,
+                                onValueChange = onTtsRateChange,
+                                valueRange = 0.7f..1.5f,
+                                steps = 7,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Slider(
+                                value = ttsPitch,
+                                onValueChange = onTtsPitchChange,
+                                valueRange = 0.8f..1.25f,
+                                steps = 8,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
             }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(400.dp),
+                    .height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Section 1: Android TTS Voices
@@ -204,9 +305,9 @@ fun VoiceLibrarySheet(
                         ) {
                             Text(
                                 text = if (isArabic) {
-                                    "لم يتم العثور على أصوات بعد. اضغط على «تحميل أصوات عالية الجودة» لإضافة أصوات من النظام."
+                                    "لا توجد أصوات مطابقة للفلتر الحالي. اضغط على «تحميل أصوات عالية الجودة» لإضافة أصوات."
                                 } else {
-                                    "Aucune voix détectée pour le moment. Appuie sur « Télécharger des voix Android » pour installer des voix."
+                                    "Aucune voix correspondante. Ajuste les filtres ou appuie sur « Télécharger des voix Android »."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(14.dp),
@@ -256,6 +357,7 @@ private fun VoiceCatalogRow(
     onPreview: () -> Unit,
     onInstall: () -> Unit,
 ) {
+    val isHd = voice.quality >= Voice.QUALITY_HIGH
     Surface(
         onClick = { if (voice.isInstalled) onSelect() else onInstall() },
         shape = RoundedCornerShape(14.dp),
@@ -282,12 +384,43 @@ private fun VoiceCatalogRow(
                 modifier = Modifier.size(22.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = voice.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = voice.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = voice.languageCode.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                    if (isHd) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = "HD",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
                 val badgeText = buildString {
                     append(if (voice.isOffline) (if (isArabic) "دون إنترنت" else "Hors ligne") else (if (isArabic) "شبكة" else "Réseau"))
                     append(" • ")
