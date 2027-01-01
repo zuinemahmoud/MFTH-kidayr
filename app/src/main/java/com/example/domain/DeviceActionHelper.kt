@@ -258,6 +258,154 @@ object DeviceActionHelper {
         }
     }
 
+    fun copyToClipboard(
+        context: Context,
+        text: String,
+        label: String = "Mémo",
+        isArabic: Boolean = false,
+    ): Pair<Boolean, String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            return false to (if (isArabic) "لا يوجد نص للنسخ." else "Rien à copier.")
+        }
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, clean))
+            val preview = if (clean.length <= 50) clean else clean.take(47) + "…"
+            true to (if (isArabic) "تم النسخ إلى الحافظة: « $preview »." else "Copié dans le presse-papier : « $preview ».")
+        }.getOrElse {
+            false to (if (isArabic) "تعذر النسخ إلى الحافظة." else "Impossible d’accéder au presse-papier.")
+        }
+    }
+
+    fun readClipboard(context: Context, isArabic: Boolean = false): Pair<Boolean, String> {
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = cm.primaryClip
+            val itemText = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+            if (itemText.isEmpty()) {
+                false to (if (isArabic) "الحافظة فارغة حالياً." else "Le presse-papier est vide.")
+            } else {
+                true to itemText
+            }
+        }.getOrElse {
+            false to (if (isArabic) "تعذر قراءة الحافظة." else "Impossible de lire le presse-papier.")
+        }
+    }
+
+    private val COMMON_WEBSITES = mapOf(
+        "youtube" to "https://www.youtube.com",
+        "يوتيوب" to "https://www.youtube.com",
+        "google" to "https://www.google.com",
+        "جوجل" to "https://www.google.com",
+        "غوغل" to "https://www.google.com",
+        "wikipedia" to "https://fr.wikipedia.org",
+        "ويكيبيديا" to "https://ar.wikipedia.org",
+        "chatgpt" to "https://chatgpt.com",
+        "github" to "https://github.com",
+        "facebook" to "https://www.facebook.com",
+        "فيسبوك" to "https://www.facebook.com",
+        "instagram" to "https://www.instagram.com",
+        "انستغرام" to "https://www.instagram.com",
+        "tiktok" to "https://www.tiktok.com",
+        "تيك توك" to "https://www.tiktok.com",
+        "reddit" to "https://www.reddit.com",
+        "twitter" to "https://x.com",
+        "x" to "https://x.com",
+        "netflix" to "https://www.netflix.com",
+        "amazon" to "https://www.amazon.fr",
+        "linkedin" to "https://www.linkedin.com",
+        "gmail" to "https://mail.google.com",
+        "twitch" to "https://www.twitch.tv",
+        "soundcloud" to "https://soundcloud.com",
+        "spotify" to "https://open.spotify.com",
+        "deezer" to "https://www.deezer.com",
+    )
+
+    fun normalizeWebsiteUrl(rawSite: String): String? {
+        val clean = rawSite.trim(' ', '"', '«', '»', '.', '!', '؟')
+        if (clean.isEmpty()) return null
+        val norm = FrenchDateParser.normalize(clean)
+        COMMON_WEBSITES[norm]?.let { return it }
+        COMMON_WEBSITES[clean.lowercase()]?.let { return it }
+        if (clean.startsWith("https://", ignoreCase = true) || clean.startsWith("http://", ignoreCase = true)) {
+            return clean
+        }
+        val compact = clean.replace(" ", "")
+        return if (compact.contains(".") && !compact.contains("..")) {
+            "https://$compact"
+        } else {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            "https://www.google.com/search?q=$encoded"
+        }
+    }
+
+    fun openWebsite(context: Context, rawSite: String, isArabic: Boolean = false): Pair<Boolean, String> {
+        val url = normalizeWebsiteUrl(rawSite)
+            ?: return false to (if (isArabic) "حدد اسم الموقع الإلكتروني." else "Précise le site web à ouvrir.")
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true to (if (isArabic) "أفتح الموقع: $url" else "J’ouvre le site : $url")
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح الموقع: ${e.localizedMessage ?: "خطأ"}" else "Impossible d’ouvrir le site : ${e.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    fun openMusic(context: Context, query: String? = null, isArabic: Boolean = false): Pair<Boolean, String> {
+        val cleanQuery = query?.trim().orEmpty()
+        if (cleanQuery.isNotEmpty()) {
+            val searchMusicIntent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, cleanQuery)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (searchMusicIntent.resolveActivity(context.packageManager) != null &&
+                runCatching { context.startActivity(searchMusicIntent); true }.getOrDefault(false)
+            ) {
+                return true to (if (isArabic) "أشغّل موسيقى: « $cleanQuery »." else "Je lance la musique : « $cleanQuery ».")
+            }
+            // Fallback to opening a music streaming search on YouTube Music / browser if no media search receiver responds
+            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+            val ytMusicIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(ytMusicIntent); true }.getOrDefault(false)) {
+                return true to (if (isArabic) "أبحث عن موسيقى « $cleanQuery »." else "Je lance « $cleanQuery » sur la musique.")
+            }
+        }
+
+        // Open user's installed music app directly
+        val selector = runCatching {
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }.getOrNull()
+        if (selector != null && selector.resolveActivity(context.packageManager) != null &&
+            runCatching { context.startActivity(selector); true }.getOrDefault(false)
+        ) {
+            return true to (if (isArabic) "أفتح تطبيق الموسيقى." else "J’ouvre ton lecteur de musique.")
+        }
+
+        val knownPackages = listOf(
+            "com.spotify.music",
+            "com.google.android.apps.youtube.music",
+            "deezer.android.app",
+            "com.sec.android.app.music",
+            "com.apple.android.music",
+            "org.videolan.vlc",
+        )
+        for (pkg in knownPackages) {
+            if (launchPackageSafely(context, pkg)) {
+                return true to (if (isArabic) "أفتح تطبيق الموسيقى." else "J’ouvre la musique.")
+            }
+        }
+
+        return openAppByName(context, "musique", isArabic)
+    }
+
     fun formatDuration(totalSeconds: Int, isArabic: Boolean = false): String {
         val h = totalSeconds / 3600
         val m = (totalSeconds % 3600) / 60

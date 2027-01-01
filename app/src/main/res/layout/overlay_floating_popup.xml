@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floating_popup_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_floating_popup_card"
+    android:elevation="14dp"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_popup_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Mémo"
+                android:textColor="#FFF3F4F6"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_popup_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Prêt"
+                android:textColor="#FF6EE7B7"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_popup_open_app"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_floating_chip"
+            android:minWidth="64dp"
+            android:paddingHorizontal="12dp"
+            android:text="@string/floating_open_app"
+            android:textAllCaps="false"
+            android:textColor="#FFE5E7EB"
+            android:textSize="12sp" />
+
+        <ImageButton
+            android:id="@+id/btn_popup_close"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_floating_chip"
+            android:contentDescription="@string/floating_close"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            android:tint="#FFE5E7EB" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_popup_user"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_floating_chip"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
+        android:textColor="#FFD1D5DB"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:fadingEdgeLength="16dp"
+        android:maxHeight="210dp">
+
+        <TextView
+            android:id="@+id/tv_popup_reply"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="3dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp" />
+    </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/ll_popup_confirm_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btn_popup_confirm"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_chip"
+            android:text="Auto / Oui"
+            android:textAllCaps="false"
+            android:textColor="#FF6EE7B7"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_popup_cancel"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_chip"
+            android:text="Annuler"
+            android:textAllCaps="false"
+            android:textColor="#FFFCA5A5"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_popup_listen"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1.2"
+            android:background="@drawable/bg_floating_chip"
+            android:text="@string/floating_listen"
+            android:textAllCaps="false"
+            android:textColor="#FF6EE7B7"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_popup_dictate"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_chip"
+            android:text="@string/floating_dictate"
+            android:textAllCaps="false"
+            android:textColor="#FFE5E7EB"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btn_popup_copy"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="0.9"
+            android:background="@drawable/bg_floating_chip"
+            android:text="@string/floating_copy"
+            android:textAllCaps="false"
+            android:textColor="#FFE5E7EB"
+            android:textSize="13sp" />
+    </LinearLayout>
+</LinearLayout>

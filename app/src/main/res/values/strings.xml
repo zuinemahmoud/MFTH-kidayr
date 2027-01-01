@@ -31,4 +31,15 @@
     <string name="shortcut_dictate_long">Dicter un mémo vocal</string>
     <string name="shortcut_note_short">Nouvelle fiche</string>
     <string name="shortcut_note_long">Créer une nouvelle fiche</string>
+    <string name="floating_orb_cd">Assistant vocal flottant Mémo</string>
+    <string name="floating_open_app">Ouvrir</string>
+    <string name="floating_close">Fermer</string>
+    <string name="floating_listen">Parler</string>
+    <string name="floating_dictate">Dicter</string>
+    <string name="floating_copy">Copier</string>
+    <string name="floating_stop">Arrêter</string>
+    <string name="floating_channel_name">Bouton flottant Mémo</string>
+    <string name="floating_channel_desc">Maintient le bouton d’écoute rapide accessible par-dessus les applications</string>
+    <string name="floating_notif_title">Mémo flottant actif</string>
+    <string name="floating_notif_text">Appuie sur la bulle pour parler ou dicter</string>
 </resources>

@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +49,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.online.OnlineAiClient
 import com.example.online.OnlineProviderConfig
 import com.example.online.ProviderType
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
@@ -323,6 +331,7 @@ fun OnlineSettingsSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProviderEditorDialog(
     existing: OnlineProviderConfig?,
@@ -330,7 +339,8 @@ private fun ProviderEditorDialog(
     onDismiss: () -> Unit,
     onSave: (OnlineProviderConfig) -> Unit,
 ) {
-    var type by remember { mutableStateOf(existing?.type ?: ProviderType.OPENAI_COMPATIBLE) }
+    val scope = rememberCoroutineScope()
+    var type by remember { mutableStateOf(existing?.type ?: ProviderType.GEMINI) }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var baseUrl by remember {
         mutableStateOf(
@@ -345,6 +355,11 @@ private fun ProviderEditorDialog(
     var apiKey by remember { mutableStateOf(existing?.apiKey.orEmpty()) }
     var ttsModel by remember { mutableStateOf(existing?.ttsModelName.orEmpty()) }
     var sttModel by remember { mutableStateOf(existing?.sttModelName.orEmpty()) }
+
+    var discoveredModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isDiscovering by remember { mutableStateOf(false) }
+    var discoveryStatus by remember { mutableStateOf<String?>(null) }
+    var discoveryIsError by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -370,12 +385,47 @@ private fun ProviderEditorDialog(
                             selected = type == t,
                             onClick = {
                                 type = t
+                                discoveredModels = emptyList()
+                                discoveryStatus = null
                                 if (t == ProviderType.GEMINI && baseUrl.isBlank()) {
                                     baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+                                    if (name.isBlank()) name = "Gemini"
+                                } else if (t == ProviderType.OPENAI_COMPATIBLE && baseUrl.contains("generativelanguage.googleapis.com")) {
+                                    baseUrl = ""
                                 }
                             },
                             label = { Text(if (isArabic) t.labelAr else t.labelFr) },
+                            modifier = Modifier.testTag("provider_type_${t.name}"),
                         )
+                    }
+                }
+                if (existing == null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val presets = listOf(
+                            Triple("Gemini", ProviderType.GEMINI, "https://generativelanguage.googleapis.com/v1beta"),
+                            Triple("OpenAI", ProviderType.OPENAI_COMPATIBLE, "https://api.openai.com/v1"),
+                            Triple("OpenRouter", ProviderType.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1"),
+                            Triple("Groq", ProviderType.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1"),
+                        )
+                        presets.forEach { (presetLabel, presetType, presetUrl) ->
+                            FilterChip(
+                                selected = type == presetType && baseUrl.trimEnd('/') == presetUrl,
+                                onClick = {
+                                    type = presetType
+                                    baseUrl = presetUrl
+                                    if (name.isBlank() || presets.any { it.first == name }) {
+                                        name = presetLabel
+                                    }
+                                    discoveredModels = emptyList()
+                                    discoveryStatus = null
+                                },
+                                label = { Text(presetLabel) },
+                                modifier = Modifier.testTag("provider_preset_$presetLabel"),
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -385,14 +435,14 @@ private fun ProviderEditorDialog(
                     placeholder = {
                         Text(
                             if (isArabic) {
-                                if (type == ProviderType.GEMINI) "Gemini الخاص بي" else "OpenRouter / Mistral…"
+                                if (type == ProviderType.GEMINI) "Gemini الخاص بي" else "OpenRouter / Groq / API مخصصة"
                             } else {
-                                if (type == ProviderType.GEMINI) "Mon Gemini" else "OpenRouter / Mistral…"
+                                if (type == ProviderType.GEMINI) "Mon Gemini" else "OpenRouter / Groq / API perso"
                             }
                         )
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("provider_name_input"),
                 )
                 OutlinedTextField(
                     value = baseUrl,
@@ -405,15 +455,7 @@ private fun ProviderEditorDialog(
                         )
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = modelName,
-                    onValueChange = { modelName = it },
-                    label = { Text(if (isArabic) "اسم النموذج (إلزامي)" else "Nom du modèle (obligatoire)") },
-                    placeholder = { Text(if (isArabic) "أدخل الاسم الدقيق للنموذج" else "Saisis le nom exact du modèle") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("provider_url_input"),
                 )
                 OutlinedTextField(
                     value = apiKey,
@@ -421,7 +463,82 @@ private fun ProviderEditorDialog(
                     label = { Text(if (isArabic) "مفتاح API (مشفر عبر Keystore)" else "Clé API (chiffrée via Keystore)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("provider_key_input"),
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (isDiscovering) return@OutlinedButton
+                        isDiscovering = true
+                        discoveryStatus = null
+                        discoveryIsError = false
+                        scope.launch {
+                            val res = OnlineAiClient.discoverModels(type, baseUrl, apiKey)
+                            isDiscovering = false
+                            if (res.isSuccess) {
+                                val list = res.getOrThrow()
+                                discoveredModels = list
+                                discoveryIsError = false
+                                discoveryStatus = if (isArabic) {
+                                    "تم العثور على ${list.size} نموذجاً — اختر واحداً:"
+                                } else {
+                                    "${list.size} modèle(s) détecté(s) — touche pour sélectionner :"
+                                }
+                                if (modelName.isBlank() && list.isNotEmpty()) {
+                                    modelName = list.first()
+                                }
+                            } else {
+                                discoveredModels = emptyList()
+                                discoveryIsError = true
+                                discoveryStatus = res.exceptionOrNull()?.localizedMessage
+                                    ?: if (isArabic) "تعذر جلب قائمة النماذج." else "Impossible de récupérer les modèles."
+                            }
+                        }
+                    },
+                    enabled = !isDiscovering && apiKey.isNotBlank() &&
+                        (type == ProviderType.GEMINI || baseUrl.startsWith("https://") || baseUrl.startsWith("http://")),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("discover_models_button"),
+                ) {
+                    if (isDiscovering) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isArabic) "جاري البحث…" else "Découverte en cours…")
+                    } else {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isArabic) "اكتشاف النماذج تلقائياً" else "Découvrir les modèles auto")
+                    }
+                }
+                discoveryStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (discoveryIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (discoveredModels.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        discoveredModels.take(18).forEach { id ->
+                            FilterChip(
+                                selected = modelName.trim() == id,
+                                onClick = { modelName = id },
+                                label = { Text(id, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = modelName,
+                    onValueChange = { modelName = it },
+                    label = { Text(if (isArabic) "اسم النموذج (إلزامي)" else "Nom du modèle (obligatoire)") },
+                    placeholder = { Text(if (isArabic) "أدخل الاسم أو استخدم الاكتشاف التلقائي" else "Saisis le nom ou découvre-le au-dessus") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("provider_model_input"),
                 )
                 OutlinedTextField(
                     value = ttsModel,
@@ -442,12 +559,17 @@ private fun ProviderEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val normalizedBase = if (type == ProviderType.GEMINI && baseUrl.isBlank()) {
+                        "https://generativelanguage.googleapis.com/v1beta"
+                    } else {
+                        baseUrl.trim()
+                    }
                     onSave(
                         OnlineProviderConfig(
                             id = existing?.id ?: UUID.randomUUID().toString(),
                             name = name.trim().ifEmpty { if (isArabic) type.labelAr else type.labelFr },
                             type = type,
-                            baseUrl = baseUrl.trim(),
+                            baseUrl = normalizedBase,
                             modelName = modelName.trim(),
                             apiKey = apiKey.trim(),
                             enabled = existing?.enabled ?: true,
@@ -456,7 +578,9 @@ private fun ProviderEditorDialog(
                         )
                     )
                 },
-                enabled = name.isNotBlank() && modelName.isNotBlank() && apiKey.isNotBlank() && baseUrl.startsWith("https://"),
+                enabled = modelName.isNotBlank() && apiKey.isNotBlank() &&
+                    (type == ProviderType.GEMINI || baseUrl.startsWith("https://")),
+                modifier = Modifier.testTag("save_provider_button"),
             ) {
                 Text(if (isArabic) "حفظ" else "Enregistrer")
             }

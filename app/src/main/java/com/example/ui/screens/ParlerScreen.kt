@@ -97,6 +97,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.ChatThreadEntity
 import com.example.data.CompanionMood
 import com.example.data.JournalEntryEntity
+import com.example.domain.DictationState
 import com.example.domain.FriendCompanionHelper
 import com.example.domain.PendingAction
 import com.example.domain.QuickActionItem
@@ -194,6 +195,8 @@ fun ParlerScreen(
     onOpenNewNote: () -> Unit = {},
     onOpenMemoryAudit: () -> Unit = {},
     onCreateTemplateNote: (QuickActionItem) -> Unit = {},
+    dictationState: DictationState = DictationState(),
+    onStopDictation: () -> Unit = {},
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
@@ -713,6 +716,11 @@ fun ParlerScreen(
                                     } else {
                                         "Déplacer « ${action.noteTitle} » dans la corbeille ?"
                                     }
+                                    is PendingAction.NameDictation -> if (isArabic) {
+                                        "تسمية الإملاء؟ قل اسماً أو اضغط تلقائي (« ${action.suggestedTitle} »)"
+                                    } else {
+                                        "Nommer la dictée ? Dis un nom ou touche Auto (« ${action.suggestedTitle} »)"
+                                    }
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                             )
@@ -731,7 +739,12 @@ fun ParlerScreen(
                                 ) {
                                     Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isArabic) "نعم" else "Oui")
+                                    Text(
+                                        when (action) {
+                                            is PendingAction.NameDictation -> if (isArabic) "تلقائي" else "Auto"
+                                            else -> if (isArabic) "نعم" else "Oui"
+                                        }
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = onCancelPending,
@@ -745,6 +758,61 @@ fun ParlerScreen(
                                     Text(if (isArabic) "لا" else "Non")
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Active continuous dictation banner ("dicter" ... "arrête dicter")
+            AnimatedVisibility(visible = dictationState.isActive) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("active_dictation_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isArabic) {
+                                    "وضع الإملاء نشط · ${dictationState.wordCount} كلمة"
+                                } else {
+                                    "Dictée en cours · ${dictationState.wordCount} mot(s)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = dictationState.combinedText.takeLast(80).ifBlank {
+                                    if (isArabic) "تحدّث الآن أو قل « أوقف الإملاء »" else "Parle maintenant ou dis « arrête dicter »"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = onStopDictation,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("stop_dictation_button"),
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isArabic) "إنهاء" else "Arrêter")
                         }
                     }
                 }

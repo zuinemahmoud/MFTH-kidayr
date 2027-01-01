@@ -98,6 +98,7 @@ fun MemoApp(viewModel: MemoViewModel) {
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
     val ephemeralReply by viewModel.ephemeralReply.collectAsStateWithLifecycle()
     val pendingAction by viewModel.pendingAction.collectAsStateWithLifecycle()
+    val dictationState by viewModel.dictationState.collectAsStateWithLifecycle()
     val saveProposal by viewModel.saveProposal.collectAsStateWithLifecycle()
     val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
     val onlineProviders by viewModel.onlineProviders.collectAsStateWithLifecycle()
@@ -151,6 +152,9 @@ fun MemoApp(viewModel: MemoViewModel) {
                     viewModel.onAppForegroundChanged(true)
                     viewModel.voiceManager.refreshTtsVoices()
                     viewModel.voiceManager.checkAllSttPacks()
+                    if (settings.floatingBubbleEnabled && android.provider.Settings.canDrawOverlays(context)) {
+                        com.example.overlay.FloatingAssistantService.start(context)
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
                 else -> Unit
@@ -362,6 +366,8 @@ fun MemoApp(viewModel: MemoViewModel) {
                                     viewModel.createTemplateAndOpen(item)
                                     navigateTo(MemoDestination.FICHES)
                                 },
+                                dictationState = dictationState,
+                                onStopDictation = viewModel::stopDictationByButton,
                             )
                         }
                         composable(MemoDestination.FICHES.route) {
@@ -503,6 +509,10 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onRitualNotificationChange = viewModel::setRitualNotification,
                                 onBargeInAutoEnabledChange = viewModel::setBargeInAutoEnabled,
                                 onBargeInSensitivityChange = viewModel::setBargeInSensitivity,
+                                onSttPauseMsChange = viewModel::setSttPauseMs,
+                                onSttAutoOfflineFallbackChange = viewModel::setSttAutoOfflineFallback,
+                                onFloatingBubbleEnabledChange = viewModel::setFloatingBubbleEnabled,
+                                onPickDownloadsFolder = viewModel::onDownloadsFolderSelected,
                             )
                         }
                     }

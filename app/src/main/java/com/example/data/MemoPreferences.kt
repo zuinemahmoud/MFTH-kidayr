@@ -72,7 +72,9 @@ enum class CompanionMood(val labelFr: String, val labelAr: String, val statusFr:
 data class MemoSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePalette: AppThemePalette = AppThemePalette.CHATGPT_SLATE,
-    val sttEngineMode: SttEngineMode = SttEngineMode.AUTO,
+    val sttEngineMode: SttEngineMode = SttEngineMode.ANDROID_NATIVE,
+    val sttPauseMs: Int = 1800,
+    val sttAutoOfflineFallback: Boolean = true,
     val selectedTtsVoiceName: String? = null,
     val ttsPitch: Float = 1.0f,
     val journalEnabled: Boolean = true,
@@ -114,6 +116,8 @@ data class MemoSettings(
     val minimalistLaunchMode: Boolean = false,
     val bargeInAutoEnabled: Boolean = true,
     val bargeInSensitivity: Float = 0.65f,
+    val floatingBubbleEnabled: Boolean = false,
+    val downloadsFolderUri: String? = null,
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -164,12 +168,16 @@ class MemoPreferences(private val context: Context) {
         val MINIMALIST_LAUNCH_MODE = booleanPreferencesKey("minimalist_launch_mode")
         val BARGE_IN_AUTO_ENABLED = booleanPreferencesKey("barge_in_auto_enabled")
         val BARGE_IN_SENSITIVITY = floatPreferencesKey("barge_in_sensitivity")
+        val STT_PAUSE_MS = intPreferencesKey("stt_pause_ms")
+        val STT_AUTO_OFFLINE_FALLBACK = booleanPreferencesKey("stt_auto_offline_fallback")
+        val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
+        val DOWNLOADS_FOLDER_URI = stringPreferencesKey("downloads_folder_uri")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
         val preferVoskLegacy = prefs[Keys.PREFER_VOSK] ?: false
         val sttMode = prefs[Keys.STT_ENGINE_MODE]?.let { runCatching { SttEngineMode.valueOf(it) }.getOrNull() }
-            ?: if (preferVoskLegacy) SttEngineMode.VOSK else SttEngineMode.AUTO
+            ?: if (preferVoskLegacy) SttEngineMode.VOSK else SttEngineMode.ANDROID_NATIVE
 
         MemoSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
@@ -177,6 +185,8 @@ class MemoPreferences(private val context: Context) {
             themePalette = prefs[Keys.THEME_PALETTE]?.let { runCatching { AppThemePalette.valueOf(it) }.getOrNull() }
                 ?: AppThemePalette.CHATGPT_SLATE,
             sttEngineMode = sttMode,
+            sttPauseMs = (prefs[Keys.STT_PAUSE_MS] ?: 1800).coerceIn(900, 3500),
+            sttAutoOfflineFallback = prefs[Keys.STT_AUTO_OFFLINE_FALLBACK] ?: true,
             selectedTtsVoiceName = prefs[Keys.SELECTED_TTS_VOICE],
             ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f,
             journalEnabled = prefs[Keys.JOURNAL_ENABLED] ?: true,
@@ -220,6 +230,8 @@ class MemoPreferences(private val context: Context) {
             minimalistLaunchMode = prefs[Keys.MINIMALIST_LAUNCH_MODE] ?: false,
             bargeInAutoEnabled = prefs[Keys.BARGE_IN_AUTO_ENABLED] ?: true,
             bargeInSensitivity = prefs[Keys.BARGE_IN_SENSITIVITY] ?: 0.65f,
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: false,
+            downloadsFolderUri = prefs[Keys.DOWNLOADS_FOLDER_URI],
         )
     }
 
@@ -307,7 +319,7 @@ class MemoPreferences(private val context: Context) {
     suspend fun setPreferVosk(enabled: Boolean) {
         context.memoDataStore.edit {
             it[Keys.PREFER_VOSK] = enabled
-            it[Keys.STT_ENGINE_MODE] = if (enabled) SttEngineMode.VOSK.name else SttEngineMode.AUTO.name
+            it[Keys.STT_ENGINE_MODE] = if (enabled) SttEngineMode.VOSK.name else SttEngineMode.ANDROID_NATIVE.name
         }
     }
 
@@ -413,5 +425,23 @@ class MemoPreferences(private val context: Context) {
 
     suspend fun setBargeInSensitivity(sensitivity: Float) {
         context.memoDataStore.edit { it[Keys.BARGE_IN_SENSITIVITY] = sensitivity.coerceIn(0.2f, 1.0f) }
+    }
+
+    suspend fun setSttPauseMs(pauseMs: Int) {
+        context.memoDataStore.edit { it[Keys.STT_PAUSE_MS] = pauseMs.coerceIn(900, 3500) }
+    }
+
+    suspend fun setSttAutoOfflineFallback(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.STT_AUTO_OFFLINE_FALLBACK] = enabled }
+    }
+
+    suspend fun setFloatingBubbleEnabled(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.FLOATING_BUBBLE_ENABLED] = enabled }
+    }
+
+    suspend fun setDownloadsFolderUri(uri: String?) {
+        context.memoDataStore.edit {
+            if (uri.isNullOrBlank()) it.remove(Keys.DOWNLOADS_FOLDER_URI) else it[Keys.DOWNLOADS_FOLDER_URI] = uri
+        }
     }
 }

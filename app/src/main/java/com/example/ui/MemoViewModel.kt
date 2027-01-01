@@ -24,6 +24,8 @@ import com.example.data.ThemeMode
 import com.example.domain.AppDiagnostics
 import com.example.domain.ChecklistHelper
 import com.example.domain.DiagLevel
+import com.example.domain.DictationState
+import com.example.domain.DownloadsScannerHelper
 import com.example.domain.FrenchDateParser
 import com.example.domain.DeviceActionHelper
 import com.example.ui.components.DailyMoodOption
@@ -38,6 +40,7 @@ import com.example.domain.ProposalReplyResult
 import com.example.domain.QuickActionItem
 import com.example.domain.SaveProposal
 import com.example.domain.SemanticSearchEngine
+import com.example.domain.SmartDictationHelper
 import com.example.domain.SmartSaveDetector
 import com.example.llm.DownloadState
 import com.example.llm.InstalledModel
@@ -160,6 +163,9 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingAction = MutableStateFlow<PendingAction?>(null)
     val pendingAction: StateFlow<PendingAction?> = _pendingAction.asStateFlow()
+
+    private val _dictationState = MutableStateFlow(DictationState())
+    val dictationState: StateFlow<DictationState> = _dictationState.asStateFlow()
 
     private val _saveProposal = MutableStateFlow<SaveProposal?>(null)
     val saveProposal: StateFlow<SaveProposal?> = _saveProposal.asStateFlow()
@@ -313,6 +319,10 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                     rate = s.ttsSpeechRate,
                     pitch = s.ttsPitch,
                     selectedVoiceName = s.selectedTtsVoiceName,
+                )
+                voiceManager.updateSttTuning(
+                    pauseMs = s.sttPauseMs,
+                    autoOfflineFallback = s.sttAutoOfflineFallback,
                 )
                 voiceManager.updateBargeInSettings(
                     enabled = s.bargeInAutoEnabled,
@@ -661,7 +671,99 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
             val currentSettings = settings.value
             val currentPending = _pendingAction.value
             val currentProposal = _saveProposal.value
+            val currentDictation = _dictationState.value
             val isAr = currentSettings.appLanguage.lowercase().startsWith("ar")
+
+            // 0. Continuous Dictation Session ("dicter" ... "arrête dicter")
+            if (currentDictation.isActive) {
+                val stopMatch = SmartDictationHelper.matchStopDictation(text)
+                if (stopMatch != null) {
+                    val finalSegments = if (stopMatch.textBeforeStop.isNotBlank()) {
+                        currentDictation.segments + stopMatch.textBeforeStop
+                    } else {
+                        currentDictation.segments
+                    }
+                    val combined = DictationState(isActive = false, segments = finalSegments).combinedText
+                    _dictationState.value = DictationState()
+                    if (currentSettings.journalEnabled) {
+                        appendUserJournal(text, source = "Dictée")
+                    }
+                    if (combined.isBlank()) {
+                        val emptyMsg = if (isAr) "تم إيقاف الإملاء (لا يوجد نص للحفظ)." else "Dictée arrêtée (aucun texte à enregistrer)."
+                        recordMemoReply(emptyMsg, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                        speakReply(emptyMsg)
+                        return@launch
+                    }
+                    val (suggestedTitle, cat) = SmartDictationHelper.suggestTitleAndCategory(combined, isAr)
+                    val words = combined.split(Regex("\\s+")).count { it.isNotBlank() }
+                    _pendingAction.value = PendingAction.NameDictation(
+                        content = combined,
+                        suggestedTitle = suggestedTitle,
+                        category = cat,
+                    )
+                    val askName = if (isAr) {
+                        "انتهى الإملاء ($words كلمة). ما الاسم الذي تريد حفظه به؟ (قل « تلقائي » للاسم « $suggestedTitle »)"
+                    } else {
+                        "Dictée terminée ($words mot${if (words > 1) "s" else ""}). Sous quel nom veux-tu que je l’enregistre ? (Dis « auto » pour « $suggestedTitle »)"
+                    }
+                    recordMemoReply(askName, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                    speakReply(askName)
+                    return@launch
+                } else {
+                    val updated = currentDictation.copy(segments = currentDictation.segments + text)
+                    _dictationState.value = updated
+                    if (currentSettings.journalEnabled) {
+                        appendUserJournal(text, source = "Dictée")
+                    }
+                    val ack = if (isAr) {
+                        "مسجّل في الإملاء (${updated.wordCount} كلمة). أكمل أو قل « أوقف الإملاء »."
+                    } else {
+                        "Noté dans la dictée (${updated.wordCount} mots). Continue ou dis « arrête dicter »."
+                    }
+                    recordMemoReply(ack, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                    speakReply(ack)
+                    return@launch
+                }
+            }
+
+            val (startsDictation, firstDictationSegment) = SmartDictationHelper.extractStartDictation(text)
+            if (startsDictation && currentPending == null && currentProposal == null) {
+                val stopImmediate = if (firstDictationSegment.isNotBlank()) {
+                    SmartDictationHelper.matchStopDictation(firstDictationSegment)
+                } else null
+                if (currentSettings.journalEnabled) {
+                    appendUserJournal(text, source = "Dictée")
+                }
+                if (stopImmediate != null) {
+                    val combined = stopImmediate.textBeforeStop
+                    if (combined.isBlank()) {
+                        val emptyMsg = if (isAr) "الإملاء فارغ." else "Dictée vide."
+                        recordMemoReply(emptyMsg, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                        speakReply(emptyMsg)
+                        return@launch
+                    }
+                    val (suggestedTitle, cat) = SmartDictationHelper.suggestTitleAndCategory(combined, isAr)
+                    _pendingAction.value = PendingAction.NameDictation(combined, suggestedTitle, cat)
+                    val askName = if (isAr) {
+                        "ما الاسم الذي تريد حفظه به؟ (قل « تلقائي » للاسم « $suggestedTitle »)"
+                    } else {
+                        "Sous quel nom veux-tu l’enregistrer ? (Dis « auto » pour « $suggestedTitle »)"
+                    }
+                    recordMemoReply(askName, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                    speakReply(askName)
+                    return@launch
+                }
+                val initialSegments = if (firstDictationSegment.isNotBlank()) listOf(firstDictationSegment) else emptyList()
+                _dictationState.value = DictationState(isActive = true, segments = initialSegments)
+                val startReply = if (isAr) {
+                    "وضع الإملاء نشط. تحدّث الآن، وعند الانتهاء قل « أوقف الإملاء »."
+                } else {
+                    "Mode dictée activé. Je note tout ce que tu dis ; dis « arrête dicter » quand tu as fini."
+                }
+                recordMemoReply(startReply, "Dictée", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(startReply)
+                return@launch
+            }
 
             // 1. If a Smart Save proposal is awaiting voice/text answer ("oui", "non", or inline correction!)
             if (currentProposal != null) {
@@ -800,6 +902,98 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (currentSettings.journalEnabled) appendUserJournal(text, "Local", linkedNoteId = noteId)
                 recordMemoReply(reply.text, "Local", noteId, false, currentSettings.journalEnabled, userPrompt = text)
                 speakReply(reply.text)
+                return@launch
+            }
+
+            // 2c-bis. Clipboard, Downloads, Music, and Website actions
+            if (reply.copyLastReply) {
+                val lastReply = synchronized(shortConversationCache) { shortConversationCache.lastOrNull()?.second }
+                    ?: repo.getJournalByThreadSync(currentThreadId()).lastOrNull { it.speaker == "MEMO" }?.text
+                    ?: ""
+                val (_, copyFeedback) = DeviceActionHelper.copyToClipboard(app, lastReply, currentSettings.assistantName, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(copyFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(copyFeedback)
+                return@launch
+            }
+            if (reply.copyText != null) {
+                val (_, copyFeedback) = DeviceActionHelper.copyToClipboard(app, reply.copyText, currentSettings.assistantName, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(copyFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(copyFeedback)
+                return@launch
+            }
+            if (reply.readClipboard) {
+                val (ok, clipContent) = DeviceActionHelper.readClipboard(app, isAr)
+                val msg = if (ok) {
+                    if (isAr) "في الحافظة:\n$clipContent" else "Dans ton presse-papier :\n$clipContent"
+                } else clipContent
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(msg, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(msg)
+                return@launch
+            }
+            if (reply.saveClipboardAsNote) {
+                val (ok, clipContent) = DeviceActionHelper.readClipboard(app, isAr)
+                var savedNoteId: Long? = null
+                val msg = if (ok) {
+                    val (title, cat) = SmartDictationHelper.suggestTitleAndCategory(clipContent, isAr)
+                    savedNoteId = repo.saveNote(
+                        MemoNoteEntity(
+                            title = title,
+                            content = clipContent,
+                            category = cat,
+                            colorKey = DefaultCategories.colorKeyFor(cat),
+                        )
+                    )
+                    if (isAr) "تم حفظ الحافظة في $cat: « $title »." else "Presse-papier enregistré dans $cat : « $title »."
+                } else clipContent
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local", linkedNoteId = savedNoteId)
+                recordMemoReply(msg, "Local", savedNoteId, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(msg)
+                return@launch
+            }
+            if (reply.openDownloadFileQuery != null) {
+                val query = if (reply.openDownloadFileQuery == "__LATEST__") null else reply.openDownloadFileQuery
+                val scan = DownloadsScannerHelper.scanDownloads(app, currentSettings.downloadsFolderUri, query)
+                val target = scan.files.firstOrNull()
+                val msg = if (target != null) {
+                    DownloadsScannerHelper.openDownloadedFile(app, target, isAr).second
+                } else {
+                    DownloadsScannerHelper.formatScanSummary(scan, query, isAr)
+                }
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(msg, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(msg)
+                return@launch
+            }
+            if (reply.scanDownloads) {
+                val scan = DownloadsScannerHelper.scanDownloads(app, currentSettings.downloadsFolderUri, reply.downloadsFilterQuery)
+                val summary = DownloadsScannerHelper.formatScanSummary(scan, reply.downloadsFilterQuery, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(summary, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(summary)
+                return@launch
+            }
+            if (reply.musicQuery != null) {
+                val (_, musicFeedback) = DeviceActionHelper.openMusic(app, reply.musicQuery, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(musicFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(musicFeedback)
+                return@launch
+            }
+            if (reply.openMusicOnly) {
+                val (_, musicFeedback) = DeviceActionHelper.openMusic(app, null, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(musicFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(musicFeedback)
+                return@launch
+            }
+            if (reply.websiteToOpen != null) {
+                val (_, siteFeedback) = DeviceActionHelper.openWebsite(app, reply.websiteToOpen, isAr)
+                if (currentSettings.journalEnabled) appendUserJournal(text, "Local")
+                recordMemoReply(siteFeedback, "Local", null, false, currentSettings.journalEnabled, userPrompt = text)
+                speakReply(siteFeedback)
                 return@launch
             }
 
@@ -1770,6 +1964,57 @@ class MemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setSttEngineMode(mode)
             voiceManager.updateSttEngineMode(mode)
+        }
+    }
+
+    fun setSttPauseMs(pauseMs: Int) {
+        viewModelScope.launch { prefs.setSttPauseMs(pauseMs) }
+    }
+
+    fun setSttAutoOfflineFallback(enabled: Boolean) {
+        viewModelScope.launch { prefs.setSttAutoOfflineFallback(enabled) }
+    }
+
+    fun stopDictationByButton() {
+        val isAr = settings.value.appLanguage.startsWith("ar")
+        submitUserMessage(if (isAr) "أوقف الإملاء" else "arrête dicter")
+    }
+
+    fun setFloatingBubbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setFloatingBubbleEnabled(enabled)
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            if (enabled) {
+                com.example.overlay.FloatingAssistantService.start(app)
+                _feedbackMessage.value = if (isAr) {
+                    "تم تشغيل الزر العائم فوق التطبيقات."
+                } else {
+                    "Bouton flottant activé au-dessus des autres apps."
+                }
+            } else {
+                com.example.overlay.FloatingAssistantService.stop(app)
+                _feedbackMessage.value = if (isAr) {
+                    "تم إيقاف الزر العائم."
+                } else {
+                    "Bouton flottant désactivé."
+                }
+            }
+        }
+    }
+
+    fun onDownloadsFolderSelected(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                app.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            prefs.setDownloadsFolderUri(uri.toString())
+            val isAr = settings.value.appLanguage.startsWith("ar")
+            _feedbackMessage.value = if (isAr) {
+                "تم ربط مجلد التنزيلات للفحص بنجاح."
+            } else {
+                "Dossier Téléchargements lié pour le scan."
+            }
         }
     }
 

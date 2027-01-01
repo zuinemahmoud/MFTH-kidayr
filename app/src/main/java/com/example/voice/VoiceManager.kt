@@ -141,7 +141,9 @@ class VoiceManager(
     private var speechPitch: Float = 1.0f
     private var preferredVoiceName: String? = null
     private var currentLang: String = "fr"
-    private var sttMode: SttEngineMode = SttEngineMode.AUTO
+    private var sttMode: SttEngineMode = SttEngineMode.ANDROID_NATIVE
+    private var sttPauseMs: Int = 1800
+    private var sttAutoOfflineFallback: Boolean = true
     private val pendingUtteranceIds = ConcurrentHashMap.newKeySet<String>()
     private val speechGeneration = AtomicInteger(0)
     private val listenSessionSeq = AtomicInteger(0)
@@ -227,6 +229,11 @@ class VoiceManager(
         }
         _uiState.update { it.copy(activeSttModeLabel = label) }
         AppDiagnostics.updateSttEngine(label)
+    }
+
+    fun updateSttTuning(pauseMs: Int, autoOfflineFallback: Boolean) {
+        sttPauseMs = pauseMs.coerceIn(900, 3500)
+        sttAutoOfflineFallback = autoOfflineFallback
     }
 
     fun updateTtsSettings(
@@ -851,7 +858,7 @@ class VoiceManager(
             forceSystemNative -> false
             else -> when (sttMode) {
                 SttEngineMode.ANDROID_OFFLINE -> state.onDeviceSttAvailable
-                SttEngineMode.ANDROID_NATIVE -> !onlineAvailable && state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
+                SttEngineMode.ANDROID_NATIVE -> sttAutoOfflineFallback && !onlineAvailable && state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
                 SttEngineMode.AUTO -> state.onDeviceSttAvailable && (state.frenchPackStatus == OfflinePackStatus.READY || !onlineAvailable)
                 SttEngineMode.VOSK -> state.onDeviceSttAvailable && state.frenchPackStatus == OfflinePackStatus.READY
             }
@@ -940,6 +947,7 @@ class VoiceManager(
 
                         // Auto-fallback Native -> On-Device on network/server failure
                         val shouldFallbackToOnDevice = !useOnDevice &&
+                            sttAutoOfflineFallback &&
                             !retriedOnDeviceFallback &&
                             state.onDeviceSttAvailable &&
                             kind == SttErrorKind.NETWORK
@@ -1059,9 +1067,11 @@ class VoiceManager(
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     // Comfortable pause timings so the user isn't cut off mid-thought
+                    val completePause = if (liveModeActive) maxOf(2200L, sttPauseMs.toLong() + 400L) else sttPauseMs.toLong()
+                    val possiblePause = (completePause - 450L).coerceAtLeast(700L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, if (liveModeActive) 2200L else 1200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 2400L else 1800L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (liveModeActive) 1700L else 1300L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, completePause)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, possiblePause)
                     if (useOnDevice) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }

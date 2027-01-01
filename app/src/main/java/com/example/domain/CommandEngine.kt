@@ -20,6 +20,12 @@ sealed class PendingAction {
         val noteTitle: String,
         val createdAt: Long,
     ) : PendingAction()
+
+    data class NameDictation(
+        val content: String,
+        val suggestedTitle: String,
+        val category: String,
+    ) : PendingAction()
 }
 
 data class CommandReply(
@@ -32,6 +38,16 @@ data class CommandReply(
     val handledByRule: Boolean = true,
     val appToLaunch: String? = null,
     val webSearchQuery: String? = null,
+    val websiteToOpen: String? = null,
+    val musicQuery: String? = null,
+    val openMusicOnly: Boolean = false,
+    val copyText: String? = null,
+    val copyLastReply: Boolean = false,
+    val readClipboard: Boolean = false,
+    val saveClipboardAsNote: Boolean = false,
+    val scanDownloads: Boolean = false,
+    val downloadsFilterQuery: String? = null,
+    val openDownloadFileQuery: String? = null,
     val isContinuation: Boolean = false,
     val newAssistantName: String? = null,
     val timerSeconds: Int? = null,
@@ -68,8 +84,37 @@ class CommandEngine(private val repository: MemoRepository) {
         val norm = FrenchDateParser.normalize(input)
         val arNorm = normalizeArabic(norm)
 
-        // 1. Handle confirmation replies if there is a pending action
+        // 1. Handle confirmation & naming replies if there is a pending action
         if (pending != null) {
+            if (pending is PendingAction.NameDictation) {
+                val useAr = replyInAr || isAr
+                return when (val decision = SmartDictationHelper.interpretTitleReply(input, pending.suggestedTitle, pending.category)) {
+                    DictationTitleDecision.Cancel -> CommandReply(
+                        text = if (useAr) "حسناً، تم إلغاء حفظ الإملاء." else "D’accord, j’annule l’enregistrement de la dictée.",
+                        clearPending = true,
+                    )
+                    is DictationTitleDecision.Save -> {
+                        val colorKey = DefaultCategories.colorKeyFor(decision.category)
+                        val savedId = repository.saveNote(
+                            MemoNoteEntity(
+                                title = decision.title,
+                                content = pending.content,
+                                category = decision.category,
+                                colorKey = colorKey,
+                            )
+                        )
+                        CommandReply(
+                            text = if (useAr) {
+                                "تم حفظ الإملاء بعنوان « ${decision.title} » في ${decision.category}."
+                            } else {
+                                "Dictée enregistrée sous « ${decision.title} » dans ${decision.category}."
+                            },
+                            linkedNoteId = savedId,
+                            clearPending = true,
+                        )
+                    }
+                }
+            }
             if (isYes(norm) || isYesAr(arNorm)) {
                 return executePending(pending, replyInAr)
             }
@@ -196,6 +241,87 @@ class CommandEngine(private val repository: MemoRepository) {
             return CommandReply(
                 text = if (useAr) "أضفت إلى قائمة التسوق: $preview." else "J’ajoute à ta liste de courses : $preview.",
                 checklistItemsToAdd = items,
+                handledByRule = true,
+            )
+        }
+
+        // 2g. Clipboard Copy / Paste actions (French & Arabic)
+        extractCopyCommand(input, norm, arNorm)?.let { copyResult ->
+            val useAr = replyInAr || isAr
+            return if (copyResult == "__LAST_REPLY__") {
+                CommandReply(
+                    text = if (useAr) "جاري نسخ آخر رد." else "Je copie ma dernière réponse.",
+                    copyLastReply = true,
+                    handledByRule = true,
+                )
+            } else {
+                CommandReply(
+                    text = if (useAr) "تم النسخ إلى الحافظة." else "Je copie ce texte.",
+                    copyText = copyResult,
+                    handledByRule = true,
+                )
+            }
+        }
+        if (isSaveClipboardCommand(norm, arNorm)) {
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "جاري قراءة الحافظة وحفظها." else "Je récupère le presse-papier pour le noter.",
+                saveClipboardAsNote = true,
+                handledByRule = true,
+            )
+        }
+        if (isReadClipboardCommand(norm, arNorm)) {
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "جاري قراءة الحافظة." else "Je regarde ton presse-papier.",
+                readClipboard = true,
+                handledByRule = true,
+            )
+        }
+
+        // 2h. Downloads folder scan & open file (SAF + MediaStore)
+        extractOpenDownloadedFileCommand(input, norm, arNorm)?.let { fileQuery ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "جاري فتح الملف من التنزيلات." else "Je cherche ce fichier dans tes téléchargements.",
+                openDownloadFileQuery = fileQuery,
+                handledByRule = true,
+            )
+        }
+        extractScanDownloadsCommand(input, norm, arNorm)?.let { filter ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "جاري فحص مجلد التنزيلات…" else "Je scanne ton dossier Téléchargements…",
+                scanDownloads = true,
+                downloadsFilterQuery = filter.takeIf { it.isNotBlank() },
+                handledByRule = true,
+            )
+        }
+
+        // 2i. Music playback / launcher (before generic app launcher)
+        extractMusicCommand(input, norm, arNorm)?.let { (hasQuery, musicQuery) ->
+            val useAr = replyInAr || isAr
+            return if (hasQuery) {
+                CommandReply(
+                    text = if (useAr) "أشغّل الموسيقى: $musicQuery." else "Je lance la musique : $musicQuery.",
+                    musicQuery = musicQuery,
+                    handledByRule = true,
+                )
+            } else {
+                CommandReply(
+                    text = if (useAr) "أفتح الموسيقى." else "J’ouvre la musique.",
+                    openMusicOnly = true,
+                    handledByRule = true,
+                )
+            }
+        }
+
+        // 2j. Open website directly (before app launcher so "ouvre youtube.com" or "ouvre le site ..." routes cleanly)
+        extractWebsiteCommand(input, norm, arNorm)?.let { site ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أفتح الموقع $site." else "J’ouvre le site $site.",
+                websiteToOpen = site,
                 handledByRule = true,
             )
         }
@@ -452,6 +578,26 @@ class CommandEngine(private val repository: MemoRepository) {
                         "C’est fait, j’ai déplacé « ${pending.noteTitle} » dans la corbeille."
                     },
                     linkedNoteId = pending.noteId,
+                    clearPending = true,
+                )
+            }
+            is PendingAction.NameDictation -> {
+                val colorKey = DefaultCategories.colorKeyFor(pending.category)
+                val id = repository.saveNote(
+                    MemoNoteEntity(
+                        title = pending.suggestedTitle,
+                        content = pending.content,
+                        category = pending.category,
+                        colorKey = colorKey,
+                    )
+                )
+                CommandReply(
+                    text = if (isAr) {
+                        "تم حفظ الإملاء بعنوان « ${pending.suggestedTitle} »."
+                    } else {
+                        "Dictée enregistrée sous « ${pending.suggestedTitle} »."
+                    },
+                    linkedNoteId = id,
                     clearPending = true,
                 )
             }
@@ -916,5 +1062,159 @@ class CommandEngine(private val repository: MemoRepository) {
                 Regex("""(فكره|مشروع|كتاب|فيلم|وصفه)""").containsMatchIn(normalizeArabic(n)) -> "Idées"
             else -> "Divers"
         }
+    }
+
+    private fun extractCopyCommand(original: String, norm: String, arNorm: String): String? {
+        val lastReplyPhrases = setOf(
+            "copie ca", "copie ça", "copie ta reponse", "copie la reponse", "copie la derniere reponse",
+            "copier ta reponse", "copier la derniere reponse",
+            "انسخ ردك", "انسخ الرد", "انسخ اخر رد", "انسخ هذا",
+        )
+        val cleanNorm = norm.trim(' ', '.', '!', '?')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟')
+        if (cleanNorm in lastReplyPhrases || cleanAr in lastReplyPhrases) {
+            return "__LAST_REPLY__"
+        }
+        val frPrefixes = listOf("copie dans le presse-papier ", "copie dans le presse papier ", "copie : ", "copie: ", "copie ", "copier : ", "copier ")
+        for (p in frPrefixes) {
+            if (norm.startsWith(p)) {
+                val payload = original.drop(p.length).trim(' ', ':', '"', '«', '»')
+                if (payload.isNotEmpty()) return payload
+            }
+        }
+        val arPrefixes = listOf("انسخ الي الحافظه ", "انسخ في الحافظه ", "انسخ : ", "انسخ: ", "انسخ ")
+        for (p in arPrefixes) {
+            if (arNorm.startsWith(p)) {
+                val payload = original.drop(p.length).trim(' ', ':', '"', '«', '»', '،')
+                if (payload.isNotEmpty()) return payload
+            }
+        }
+        return null
+    }
+
+    private fun isReadClipboardCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟')
+        return clean in setOf(
+            "colle", "coller", "lis le presse-papier", "lis le presse papier",
+            "contenu du presse-papier", "qu'y a-t-il dans le presse-papier",
+            "qu y a t il dans le presse-papier", "affiche le presse-papier",
+        ) || cleanAr in setOf("الصق", "اقرا الحافظه", "ما في الحافظه", "اعرض الحافظه")
+    }
+
+    private fun isSaveClipboardCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟')
+        return clean.contains("enregistre le presse-papier") ||
+            clean.contains("enregistre le presse papier") ||
+            clean.contains("note le presse-papier") ||
+            clean.contains("colle et note") ||
+            cleanAr.contains("احفظ الحافظه") ||
+            cleanAr.contains("سجل الحافظه")
+    }
+
+    private fun extractWebsiteCommand(original: String, norm: String, arNorm: String): String? {
+        val frSitePrefixes = listOf(
+            "ouvre le site web ", "ouvre le site internet ", "ouvre le site ", "va sur le site ",
+            "va sur ", "visite le site ", "visite ", "affiche le site ", "ouvre l'url ", "ouvre url ",
+        )
+        for (p in frSitePrefixes) {
+            if (norm.startsWith(p)) {
+                val site = original.drop(p.length).trim(' ', ':', '.', '!')
+                if (site.isNotEmpty()) return site
+            }
+        }
+        val arSitePrefixes = listOf("افتح موقع ", "افتح الموقع ", "اذهب الي موقع ", "اذهب الي ", "ادخل الي ")
+        for (p in arSitePrefixes) {
+            if (arNorm.startsWith(p)) {
+                val site = original.drop(p.length).trim(' ', ':', '.', '!', '؟')
+                if (site.isNotEmpty()) return site
+            }
+        }
+        // Direct domain detection with "ouvre <domain.tld>"
+        val openDomain = Regex("""^(?:ouvre|lance|افتح)\s+([a-zA-Z0-9-]+(?:\.[a-zA-Z]{2,})(?:/\S*)?)$""", RegexOption.IGNORE_CASE).find(original.trim())
+        if (openDomain != null) {
+            return openDomain.groupValues[1].trim()
+        }
+        return null
+    }
+
+    private fun extractMusicCommand(original: String, norm: String, arNorm: String): Pair<Boolean, String>? {
+        val clean = norm.trim(' ', '.', '!', '?')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟')
+        if (clean in setOf(
+                "ouvre la musique", "lance la musique", "mets de la musique", "met de la musique",
+                "joue de la musique", "ecoute de la musique", "musique",
+            ) || cleanAr in setOf("افتح الموسيقي", "شغل الموسيقي", "شغل موسيقي", "موسيقي")
+        ) {
+            return false to ""
+        }
+        val frPrefixes = listOf(
+            "mets de la musique de ", "mets la chanson ", "mets ", "joue de la musique de ",
+            "joue la chanson ", "joue ", "ecoute de la musique de ", "ecoute ", "lance la musique ",
+        )
+        for (p in frPrefixes) {
+            if (norm.startsWith(p) && (p != "mets " || norm.contains("musique") || norm.contains("chanson"))) {
+                val q = original.drop(p.length).trim(' ', ':', '.', '!')
+                if (q.isNotEmpty() && !q.contains("alarme") && !q.contains("rappel") && !q.contains("minuteur") && !q.contains("courses")) {
+                    return true to q
+                }
+            }
+        }
+        val arPrefixes = listOf("شغل موسيقي ", "شغل اغنيه ", "اسمع ", "شغل نشيد ")
+        for (p in arPrefixes) {
+            if (arNorm.startsWith(p)) {
+                val q = original.drop(p.length).trim(' ', ':', '.', '!', '؟')
+                if (q.isNotEmpty()) return true to q
+            }
+        }
+        return null
+    }
+
+    private fun extractScanDownloadsCommand(original: String, norm: String, arNorm: String): String? {
+        val searchMatch = Regex("""^(?:cherche|trouve)\s+(.+?)\s+(?:dans\s+)?(?:mon\s+dossier\s+|le\s+dossier\s+|les\s+|mes\s+)?(?:telechargements?|download|downloads)$""").find(norm)
+            ?: Regex("""^scanne\s+(.+?)\s+dans\s+(?:mon\s+dossier\s+|le\s+dossier\s+|les\s+|mes\s+)?(?:telechargements?|download|downloads)$""").find(norm)
+        if (searchMatch != null) {
+            val candidate = searchMatch.groupValues[1].trim()
+            if (candidate !in setOf("mon dossier", "le dossier", "dossier", "les fichiers", "mes fichiers")) {
+                return candidate
+            }
+        }
+        val arSearchMatch = Regex("""^(?:ابحث\s+عن|افحص)\s+(.+?)\s+في\s+(?:التنزيلات|التحميلات|مجلد\s+التنزيلات)$""").find(arNorm)
+        if (arSearchMatch != null) {
+            val candidate = arSearchMatch.groupValues[1].trim()
+            if (candidate !in setOf("مجلد", "ملفات", "الملفات")) {
+                return candidate
+            }
+        }
+        val isGeneralFr = (norm.contains("telechargement") || norm.contains("download")) &&
+            (norm.contains("scan") || norm.contains("analyse") || norm.contains("liste") ||
+                norm.contains("ouvre") || norm.contains("montre") || norm.contains("affiche") ||
+                norm.contains("dossier") || norm.contains("fichiers") || norm.contains("qu'y a-t-il"))
+        val isGeneralAr = (arNorm.contains("تنزيلات") || arNorm.contains("تحميلات") || arNorm.contains("download")) &&
+            (arNorm.contains("افحص") || arNorm.contains("امسح") || arNorm.contains("اعرض") ||
+                arNorm.contains("افتح") || arNorm.contains("ملفات") || arNorm.contains("مجلد"))
+        if (isGeneralFr || isGeneralAr) {
+            return ""
+        }
+        return null
+    }
+
+    private fun extractOpenDownloadedFileCommand(original: String, norm: String, arNorm: String): String? {
+        val frMatch = Regex("""^ouvre\s+(?:le\s+fichier\s+|le\s+)?(.+?)\s+dans\s+(?:mes\s+|les\s+)?(?:telechargements?|download)$""").find(norm)
+        if (frMatch != null) {
+            return frMatch.groupValues[1].trim()
+        }
+        if (norm in setOf("ouvre le dernier telechargement", "ouvre dernier telechargement", "ouvre le dernier fichier telecharge")) {
+            return "__LATEST__"
+        }
+        val arMatch = Regex("""^افتح\s+(?:ملف\s+)?(.+?)\s+(?:من|في)\s+(?:التنزيلات|التحميلات)$""").find(arNorm)
+        if (arMatch != null) {
+            return arMatch.groupValues[1].trim()
+        }
+        if (arNorm in setOf("افتح اخر تنزيل", "افتح اخر ملف")) {
+            return "__LATEST__"
+        }
+        return null
     }
 }

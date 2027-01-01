@@ -2,8 +2,11 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -182,6 +187,10 @@ fun ReglagesScreen(
     onRitualNotificationChange: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
     onBargeInAutoEnabledChange: (Boolean) -> Unit = {},
     onBargeInSensitivityChange: (Float) -> Unit = {},
+    onSttPauseMsChange: (Int) -> Unit = {},
+    onSttAutoOfflineFallbackChange: (Boolean) -> Unit = {},
+    onFloatingBubbleEnabledChange: (Boolean) -> Unit = {},
+    onPickDownloadsFolder: (Uri) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
@@ -195,6 +204,12 @@ fun ReglagesScreen(
         if (uri != null) onPickBackupFolder(uri)
     }
 
+    val downloadsFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) onPickDownloadsFolder(uri)
+    }
+
     val importPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -204,6 +219,23 @@ fun ReglagesScreen(
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { _ -> }
+
+    val floatingMicPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            if (Settings.canDrawOverlays(context)) {
+                onFloatingBubbleEnabledChange(true)
+            } else {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                runCatching { context.startActivity(intent) }
+                onFloatingBubbleEnabledChange(true)
+            }
+        }
+    }
 
     val exactAlarmAllowed = remember { ReminderScheduler.canScheduleExactAlarms(context) }
     val notificationsAllowed = remember {
@@ -500,6 +532,44 @@ fun ReglagesScreen(
                 }
             }
 
+            Text(
+                text = String.format(
+                    Locale.FRANCE,
+                    if (isArabic) "مهلة الصمت قبل الإرسال (STT) : %.1f ث" else "Tolérance de silence STT natif : %.1f s",
+                    settings.sttPauseMs / 1000f,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Slider(
+                value = settings.sttPauseMs.toFloat(),
+                onValueChange = { onSttPauseMsChange(it.toInt()) },
+                valueRange = 900f..3500f,
+                steps = 12,
+                modifier = Modifier.testTag("stt_pause_slider"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "تحويل تلقائي للوضع المحلي عند انقطاع الشبكة" else "Repli auto hors ligne si internet coupé",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        if (isArabic) "يستخدم حزمة أندرويد دون إنترنت تلقائياً" else "Passe sur le pack Android hors ligne sans erreur",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.sttAutoOfflineFallback,
+                    onCheckedChange = onSttAutoOfflineFallbackChange,
+                    modifier = Modifier.testTag("toggle_stt_auto_offline"),
+                )
+            }
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
             Row(
@@ -616,6 +686,128 @@ fun ReglagesScreen(
                         onValueChange = onBargeInSensitivityChange,
                         valueRange = 0.25f..0.95f,
                         steps = 6,
+                    )
+                }
+            }
+        }
+
+        // 2-bis. Bouton flottant toujours en haut & Accès Téléchargements
+        val hasOverlayPerm = Settings.canDrawOverlays(context)
+        SettingsSectionCard(
+            title = if (isArabic) "الزر العائم ومجلد التنزيلات" else "Bouton flottant & Téléchargements",
+            icon = Icons.Filled.PictureInPictureAlt,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "الزر العائم فوق التطبيقات" else "Bouton flottant toujours visible",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "يبقى في الأعلى حتى بالخلفية: اضغط للاستماع المباشر والرد في نافذة منبثقة وصوتياً."
+                        } else {
+                            "Reste en haut même en arrière-plan : écoute directe, réponse vocale et pop-up."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.floatingBubbleEnabled,
+                    onCheckedChange = { enable ->
+                        if (!enable) {
+                            onFloatingBubbleEnabledChange(false)
+                        } else {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasMic) {
+                                floatingMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (!Settings.canDrawOverlays(context)) {
+                                onFloatingBubbleEnabledChange(true)
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                runCatching { context.startActivity(intent) }
+                            } else {
+                                onFloatingBubbleEnabledChange(true)
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("toggle_floating_bubble"),
+                )
+            }
+            if (settings.floatingBubbleEnabled && !hasOverlayPerm) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        runCatching { context.startActivity(intent) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("grant_overlay_permission_button"),
+                ) {
+                    Text(
+                        if (isArabic) "منح إذن الظهور فوق التطبيقات" else "Autoriser l’affichage par-dessus d’autres apps",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isArabic) "مجلد التنزيلات (Download)" else "Dossier Téléchargements (Download)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (settings.downloadsFolderUri != null) {
+                            if (isArabic) "مرتبط — جاهز للفحص الصوتي" else "Lié — prêt pour le scan vocal complet"
+                        } else {
+                            if (isArabic) "اختياري: اربط مجلد Download لفحص كل الملفات" else "Optionnel : lie Download pour scanner tous les fichiers"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (settings.downloadsFolderUri != null) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val initial = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
+                        downloadsFolderPicker.launch(initial)
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("link_downloads_folder_button"),
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (settings.downloadsFolderUri != null) {
+                            if (isArabic) "تحديث" else "Relier"
+                        } else {
+                            if (isArabic) "ربط" else "Lier"
+                        }
                     )
                 }
             }

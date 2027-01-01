@@ -91,6 +91,119 @@ object OnlineAiClient {
         CascadeResult(success = null, failureLog = errors)
     }
 
+    /**
+     * Discovers available chat/generative models from Gemini or any OpenAI-compatible /models endpoint.
+     */
+    suspend fun discoverModels(
+        type: ProviderType,
+        rawBaseUrl: String,
+        rawApiKey: String,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val key = rawApiKey.trim()
+        if (key.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Clé API requise pour découvrir les modèles."))
+        }
+        val cleanBase = normalizeDiscoveryBaseUrl(type, rawBaseUrl)
+        if (!cleanBase.startsWith("https://") && !cleanBase.startsWith("http://")) {
+            return@withContext Result.failure(IllegalArgumentException("URL de base invalide."))
+        }
+
+        val endpoint = "$cleanBase/models"
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+                when (type) {
+                    ProviderType.GEMINI -> setRequestProperty("x-goog-api-key", key)
+                    ProviderType.OPENAI_COMPATIBLE -> setRequestProperty("Authorization", "Bearer $key")
+                }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(formatHttpError(conn, code)))
+            }
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val models = parseDiscoveredModels(type, raw)
+            if (models.isEmpty()) {
+                Result.failure(IllegalStateException("Aucun modèle compatible détecté dans la réponse."))
+            } else {
+                Result.success(models)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(formatNetworkError(e), e))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun normalizeDiscoveryBaseUrl(type: ProviderType, rawUrl: String): String {
+        var base = rawUrl.trim().trimEnd('/')
+        if (base.isEmpty() && type == ProviderType.GEMINI) {
+            return "https://generativelanguage.googleapis.com/v1beta"
+        }
+        val suffixes = listOf("/chat/completions", "/models")
+        for (suffix in suffixes) {
+            if (base.endsWith(suffix, ignoreCase = true)) {
+                base = base.dropLast(suffix.length).trimEnd('/')
+            }
+        }
+        return base
+    }
+
+    fun parseDiscoveredModels(type: ProviderType, rawJson: String): List<String> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val found = linkedSetOf<String>()
+        if (type == ProviderType.GEMINI) {
+            val obj = JSONObject(trimmed)
+            val arr = obj.optJSONArray("models") ?: return emptyList()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val methods = item.optJSONArray("supportedGenerationMethods")
+                val supportsGen = if (methods == null || methods.length() == 0) {
+                    true
+                } else {
+                    (0 until methods.length()).any { idx ->
+                        val m = methods.optString(idx)
+                        m.equals("generateContent", ignoreCase = true) ||
+                            m.equals("streamGenerateContent", ignoreCase = true)
+                    }
+                }
+                if (!supportsGen) continue
+                val id = item.optString("name", "").removePrefix("models/").trim()
+                if (id.isNotEmpty()) found.add(id)
+            }
+        } else {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    val str = arr.optString(i, "").trim()
+                    if (str.isNotEmpty() && !str.startsWith("{")) {
+                        found.add(str)
+                    } else {
+                        val id = arr.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
+                        if (id.isNotEmpty()) found.add(id)
+                    }
+                }
+            } else {
+                val obj = JSONObject(trimmed)
+                val arr = obj.optJSONArray("data") ?: obj.optJSONArray("models") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i)
+                    val id = item?.optString("id", "")?.trim()
+                        ?.ifEmpty { item.optString("name", "").trim() }
+                        ?: arr.optString(i, "").trim()
+                    if (id.isNotEmpty()) found.add(id)
+                }
+            }
+        }
+        return found.sorted()
+    }
+
     private fun callOpenAiChat(
         provider: OnlineProviderConfig,
         systemInstruction: String,
