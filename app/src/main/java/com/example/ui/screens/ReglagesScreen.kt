@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
@@ -55,6 +56,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -133,6 +135,7 @@ fun ReglagesScreen(
     onTtsEnabledChange: (Boolean) -> Unit,
     onTtsRateChange: (Float) -> Unit,
     onTestTts: () -> Unit,
+    onWarmPhraseCache: () -> Unit = {},
     onCheckStt: () -> Unit,
     onDownloadFrenchPack: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
@@ -191,12 +194,28 @@ fun ReglagesScreen(
     onSttAutoOfflineFallbackChange: (Boolean) -> Unit = {},
     onFloatingBubbleEnabledChange: (Boolean) -> Unit = {},
     onPickDownloadsFolder: (Uri) -> Unit = {},
+    onApplySoulProfile: ((com.example.domain.CompanionProfile) -> Unit)? = null,
+    onUseTutoiementChange: ((Boolean) -> Unit)? = null,
+    onHumorLevelChange: ((Int) -> Unit)? = null,
+    onReplyLengthChange: ((Int) -> Unit)? = null,
+    onSelectLiveVoice: ((TtsVoiceItem?) -> Unit)? = null,
+    onProactivityLevelChange: ((com.example.domain.ProactivityLevel) -> Unit)? = null,
+    onQuietHoursChange: ((Boolean, Int, Int) -> Unit)? = null,
+    onToggleProactiveMute: ((Boolean) -> Unit)? = null,
+    pendingEncryptedImportUri: Uri? = null,
+    onExportEncrypted: ((String) -> Unit)? = null,
+    onConfirmEncryptedImport: ((Uri, String) -> Unit)? = null,
+    onDismissEncryptedImport: (() -> Unit)? = null,
+    onUpdateLearnedFact: ((String, String, String) -> Unit)? = null,
+    onAiRoutingModeChange: (com.example.data.AiRoutingMode) -> Unit = {},
+    onCloudPrivacyChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     var showClearJournalConfirm by remember { mutableStateOf(false) }
     var showVoiceLibrary by remember { mutableStateOf(false) }
     var showDebugSheet by remember { mutableStateOf(false) }
     var showCompanionProfile by remember { mutableStateOf(false) }
+    var showEncryptExportDialog by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -459,6 +478,14 @@ fun ReglagesScreen(
             onPsychologyToneChange = onPsychologyToneChange,
             onCustomInstructionsChange = onCustomPersonalityInstructionsChange,
             onFastAnswerModeChange = onFastAnswerModeChange,
+            soulProfileKey = settings.soulProfile,
+            useTutoiement = settings.useTutoiement,
+            humorLevel = settings.humorLevel,
+            replyLength = settings.replyLength,
+            onApplyProfile = onApplySoulProfile,
+            onUseTutoiementChange = onUseTutoiementChange,
+            onHumorLevelChange = onHumorLevelChange,
+            onReplyLengthChange = onReplyLengthChange,
         )
 
         // 1c. Mémoire adaptative (ce que l'assistant a appris)
@@ -469,6 +496,7 @@ fun ReglagesScreen(
             onAddFact = onAddLearnedFact,
             onRemoveFact = onRemoveLearnedFact,
             onClearAll = onClearLearnedFacts,
+            onUpdateFact = onUpdateLearnedFact,
         )
 
         // 2. Voix Android (STT natif + TTS + Bibliothèque des voix)
@@ -764,6 +792,33 @@ fun ReglagesScreen(
                     )
                 }
             }
+
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("default_assistant_settings_button"),
+            ) {
+                Text(
+                    if (isArabic) "تعيين كمساعد افتراضي (النظام)"
+                    else "Définir comme assistant par défaut"
+                )
+            }
+            Text(
+                text = if (isArabic) {
+                    "متاح: الفقاعة العائمة، لوحة الإعدادات السريعة، الودجت، اختصارات التطبيق، ACTION_ASSIST، وزر كتم الميكروفون."
+                } else {
+                    "Actifs : bulle flottante, tuile rapide, widget, raccourcis, ACTION_ASSIST et bouton couper le micro. Mot de réveil permanent non embarqué (batterie)."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
@@ -1122,6 +1177,119 @@ fun ReglagesScreen(
                     Text(if (isArabic) "تغيير وقت إشعار الطقس" else "Changer l’heure du rituel")
                 }
             }
+
+            if (onProactivityLevelChange != null && onQuietHoursChange != null && onToggleProactiveMute != null) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    if (isArabic) "مستوى المبادرة" else "Niveau d’initiative",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.example.domain.ProactivityLevel.entries.forEach { level ->
+                        FilterChip(
+                            selected = settings.proactivityLevel.equals(level.name, ignoreCase = true),
+                            onClick = { onProactivityLevelChange(level) },
+                            label = {
+                                Text(
+                                    if (isArabic) "${level.labelAr} (${level.maxPerDay}/ي)"
+                                    else "${level.labelFr} (${level.maxPerDay}/j)"
+                                )
+                            },
+                            modifier = Modifier.testTag("proactivity_level_${level.name.lowercase()}"),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (isArabic) "ساعات الهدوء" else "Heures calmes",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "من ${settings.quietStartHour}:00 إلى ${settings.quietEndHour}:00 · لا إزعاج أثناء المكالمات أو الوسائط"
+                            } else {
+                                "De ${settings.quietStartHour}h à ${settings.quietEndHour}h · silence pendant appels, vidéos ou Ne pas déranger"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.quietHoursEnabled,
+                        onCheckedChange = {
+                            onQuietHoursChange(it, settings.quietStartHour, settings.quietEndHour)
+                        },
+                        modifier = Modifier.testTag("toggle_quiet_hours"),
+                    )
+                }
+                if (settings.quietHoursEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, h, _ -> onQuietHoursChange(true, h, settings.quietEndHour) },
+                                    settings.quietStartHour,
+                                    0,
+                                    true,
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (isArabic) "من ${settings.quietStartHour}:00" else "Début ${settings.quietStartHour}h")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, h, _ -> onQuietHoursChange(true, settings.quietStartHour, h) },
+                                    settings.quietEndHour,
+                                    0,
+                                    true,
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (isArabic) "إلى ${settings.quietEndHour}:00" else "Fin ${settings.quietEndHour}h")
+                        }
+                    }
+                }
+                val isMuted = System.currentTimeMillis() < settings.proactiveMutedUntilMs
+                OutlinedButton(
+                    onClick = { onToggleProactiveMute(!isMuted) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("toggle_proactive_mute_button"),
+                ) {
+                    Text(
+                        if (isMuted) {
+                            if (isArabic) "إعادة تفعيل المبادرات الآن" else "Réactiver les initiatives"
+                        } else {
+                            if (isArabic) "صمت حتى صباح الغد" else "Silence jusqu’à demain matin"
+                        }
+                    )
+                }
+                Text(
+                    text = if (isArabic) {
+                        "بعد إعادة تشغيل الهاتف تُعاد جدولة التذكيرات فقط؛ الميكروفون لا يعمل تلقائياً أبداً."
+                    } else {
+                        "Après un redémarrage, seuls les rappels sont replanifiés : le micro ne se relance jamais tout seul."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         // 5. Sauvegardes JSON + Markdown
@@ -1190,6 +1358,125 @@ fun ReglagesScreen(
                 }
             }
 
+            if (onExportEncrypted != null) {
+                OutlinedButton(
+                    onClick = { showEncryptExportDialog = true },
+                    enabled = settings.backupFolderUri != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_encrypted_backup_button"),
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isArabic) "تصدير مشفّر (AES-256)"
+                        else "Exporter chiffré (AES-256-GCM)"
+                    )
+                }
+            }
+
+            if (showEncryptExportDialog) {
+                var pass by remember { mutableStateOf("") }
+                var confirmPass by remember { mutableStateOf("") }
+                val valid = pass.length >= 6 && pass == confirmPass
+                AlertDialog(
+                    onDismissRequest = { showEncryptExportDialog = false },
+                    title = {
+                        Text(if (isArabic) "نسخة احتياطية مشفّرة" else "Sauvegarde chiffrée")
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isArabic) {
+                                    "تُشفّر الملاحظات والمحادثات والذاكرة محلياً بـ AES-256-GCM. لا يُحفظ أي رمز مرور."
+                                } else {
+                                    "Notes, journal et mémoire sont chiffrés localement (AES-256-GCM). Aucun mot de passe n’est stocké."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = pass,
+                                onValueChange = { pass = it },
+                                label = { Text(if (isArabic) "كلمة المرور (6+ أحرف)" else "Mot de passe (6+ car.)") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = confirmPass,
+                                onValueChange = { confirmPass = it },
+                                label = { Text(if (isArabic) "تأكيد كلمة المرور" else "Confirmer le mot de passe") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                onExportEncrypted?.invoke(pass)
+                                showEncryptExportDialog = false
+                            },
+                            enabled = valid,
+                        ) {
+                            Text(if (isArabic) "تشفير وتصدير" else "Chiffrer et exporter")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showEncryptExportDialog = false }) {
+                            Text(if (isArabic) "إلغاء" else "Annuler")
+                        }
+                    },
+                )
+            }
+
+            pendingEncryptedImportUri?.let { encUri ->
+                var decryptPass by remember(encUri) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { onDismissEncryptedImport?.invoke() },
+                    title = {
+                        Text(if (isArabic) "فك تشفير النسخة" else "Déchiffrer la sauvegarde")
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isArabic) {
+                                    "أدخل كلمة المرور لاستعادة النسخة الاحتياطية المشفّرة."
+                                } else {
+                                    "Entre le mot de passe utilisé lors de l’export chiffré."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedTextField(
+                                value = decryptPass,
+                                onValueChange = { decryptPass = it },
+                                label = { Text(if (isArabic) "كلمة المرور" else "Mot de passe") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                onConfirmEncryptedImport?.invoke(encUri, decryptPass)
+                            },
+                            enabled = decryptPass.isNotEmpty(),
+                        ) {
+                            Text(if (isArabic) "استعادة" else "Restaurer")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { onDismissEncryptedImport?.invoke() }) {
+                            Text(if (isArabic) "إلغاء" else "Annuler")
+                        }
+                    },
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1218,13 +1505,17 @@ fun ReglagesScreen(
             }
         }
 
-        // 5b. Mode en ligne (désactivé par défaut — Étape 4)
+        // 5b. Mode en ligne / Hybride (désactivé par défaut — Lot 7)
         OnlineSettingsSection(
             onlineModeEnabled = settings.onlineModeEnabled,
             onlineTtsEnabled = settings.onlineTtsEnabled,
             onlineSttEnabled = settings.onlineSttEnabled,
             providers = onlineProviders,
             isArabic = isArabic,
+            aiRoutingMode = settings.aiRoutingMode,
+            cloudSendNotesContext = settings.cloudSendNotesContext,
+            cloudSendLearnedMemory = settings.cloudSendLearnedMemory,
+            cloudSendRecentHistory = settings.cloudSendRecentHistory,
             onOnlineModeChange = onOnlineModeChange,
             onOnlineTtsChange = onOnlineTtsChange,
             onOnlineSttChange = onOnlineSttChange,
@@ -1233,6 +1524,8 @@ fun ReglagesScreen(
             onToggleProviderEnabled = onToggleProviderEnabled,
             onMoveProviderUp = onMoveProviderUp,
             onMoveProviderDown = onMoveProviderDown,
+            onAiRoutingModeChange = onAiRoutingModeChange,
+            onCloudPrivacyChange = onCloudPrivacyChange,
         )
 
         // 6. Mode hors ligne & transparence technique
@@ -1299,6 +1592,8 @@ fun ReglagesScreen(
             onRefreshVoices = onRefreshVoices,
             onDownloadSttPack = onDownloadSttPack,
             onOpenVoiceInputSettings = onOpenVoiceSettings,
+            liveVoiceName = settings.liveTtsVoiceName,
+            onSelectLiveVoice = onSelectLiveVoice,
         )
     }
 
@@ -1333,6 +1628,7 @@ fun ReglagesScreen(
                 showDebugSheet = false
                 onStartTestStt()
             },
+            onWarmPhraseCache = onWarmPhraseCache,
             onLogsCopied = {
                 onShowFeedback(if (isArabic) "تم نسخ السجل." else "Logs copiés dans le presse-papiers.")
             },

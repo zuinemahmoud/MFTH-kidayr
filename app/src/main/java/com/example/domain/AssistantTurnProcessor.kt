@@ -1,6 +1,7 @@
 package com.example.domain
 
 import android.content.Context
+import com.example.data.AiRoutingMode
 import com.example.data.DefaultCategories
 import com.example.data.MemoNoteEntity
 import com.example.data.MemoRepository
@@ -183,6 +184,36 @@ object AssistantTurnProcessor {
             ReminderScheduler.cancelReminder(context, reply.linkedNoteId)
         }
 
+        if (reply.dialTarget != null) {
+            val (_, msg) = DeviceActionHelper.openDialer(context, reply.dialTarget, isAr)
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+        if (reply.smsTarget != null) {
+            val (_, msg) = DeviceActionHelper.openSms(context, reply.smsTarget, reply.smsBody, isAr)
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+        if (reply.flashlightOn != null) {
+            val (_, msg) = DeviceActionHelper.setFlashlight(context, reply.flashlightOn, isAr)
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+        if (reply.volumeCommand != null) {
+            val (_, msg) = DeviceActionHelper.adjustVolume(context, reply.volumeCommand, isAr)
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+        if (reply.directionsQuery != null) {
+            val (_, msg) = DeviceActionHelper.openDirections(context, reply.directionsQuery, isAr)
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+        if (reply.calendarEventTitle != null) {
+            val (_, msg) = DeviceActionHelper.openCalendarInsert(
+                context = context,
+                title = reply.calendarEventTitle,
+                beginTimeMs = reply.calendarEventTimeMs,
+                isArabic = isAr,
+            )
+            return OverlayTurnOutcome(text, msg, "Local", nextPendingAfterReply, DictationState())
+        }
+
         if (reply.copyLastReply) {
             val (_, msg) = DeviceActionHelper.copyToClipboard(
                 context,
@@ -279,34 +310,89 @@ object AssistantTurnProcessor {
             return OverlayTurnOutcome(text, reply.text, reply.source, nextPendingAfterReply, DictationState(), reply.linkedNoteId)
         }
 
-        // 4. Online API cascade if enabled & online (respects private note guard!)
+        // 4. Online API cascade if enabled/hybrid & online (respects private note guard & cloud privacy toggles!)
+        val activeModel = modelManager.getModelFile(settings.activeModelFileName)
+        val hasLocalModel = llmEngine.isReady || activeModel != null
+        val effectiveMode = when {
+            settings.aiRoutingMode != AiRoutingMode.LOCAL -> settings.aiRoutingMode
+            settings.onlineModeEnabled -> AiRoutingMode.API
+            else -> AiRoutingMode.LOCAL
+        }
         val activeOnline = onlineProviders.filter { it.enabled && it.apiKey.isNotBlank() && it.modelName.isNotBlank() }
-        if (settings.onlineModeEnabled && activeOnline.isNotEmpty() && NetworkUtils.isNetworkAvailable(context)) {
+        if (activeOnline.isNotEmpty() &&
+            HybridRouter.shouldEscalateToCloud(text, effectiveMode, hasLocalModel) &&
+            NetworkUtils.isNetworkAvailable(context)
+        ) {
             val allNotes = repository.getAllNotesSync()
             val relevant = MemoryAnalyzer.selectRelevantNotes(allNotes, text, limit = 5)
             if (relevant.none { it.isPrivate }) {
                 val safeNotes = allNotes.filter { !it.isPrivate }
-                val memorySummary = MemoryAnalyzer.buildCompactMemoryContext(safeNotes)
-                val memoryBlock = relevant.joinToString("\n") { "- ${it.title} : ${it.content}" }.ifBlank { "Aucune." }
+                val prompt = if (settings.cloudSendNotesContext) {
+                    val memorySummary = MemoryAnalyzer.buildCompactMemoryContext(safeNotes)
+                    val memoryBlock = relevant.joinToString("\n") { "- ${it.title} : ${it.content}" }.ifBlank { "Aucune." }
+                    "Résumé fiches : $memorySummary\nFiches utiles :\n$memoryBlock\nQuestion : $text"
+                } else {
+                    "Question : $text"
+                }
                 val sys = "Tu es ${settings.assistantName}, un assistant vocal Android rapide et concis (1 à 3 phrases max). Style : ${settings.personalityStyle}."
-                val prompt = "Résumé fiches : $memorySummary\nFiches utiles :\n$memoryBlock\nQuestion : $text"
-                val cascade = OnlineAiClient.chatWithCascade(activeOnline, sys, prompt)
-                if (cascade.success != null) {
+                val cascade = OnlineAiClient.streamChatWithCascade(activeOnline, sys, prompt, enableTools = true) {}
+                val success = cascade.success
+                if (success != null) {
+                    var linkedId = relevant.firstOrNull()?.id
+                    var nextPending: PendingAction? = null
+                    var lastToolReply: String? = null
+                    for (tc in success.toolCalls) {
+                        when (val act = OnlineAiClient.validateToolCall(tc, isArabic = isAr)) {
+                            is ValidatedLlmAction.CreateNote -> {
+                                linkedId = repository.saveNote(
+                                    MemoNoteEntity(
+                                        title = act.title,
+                                        content = act.content,
+                                        category = act.category,
+                                        colorKey = DefaultCategories.colorKeyFor(act.category),
+                                    )
+                                )
+                                lastToolReply = if (isAr) "تم حفظ « ${act.title} »." else "C’est noté dans « ${act.title} »."
+                            }
+                            is ValidatedLlmAction.CreateTimer -> {
+                                DeviceActionHelper.setTimer(context, act.seconds, act.label, isAr)
+                                lastToolReply = if (isAr) "تم ضبط المؤقت." else "Minuteur lancé."
+                            }
+                            is ValidatedLlmAction.CreateAlarm -> {
+                                DeviceActionHelper.setAlarm(context, act.hour, act.minute, act.label, isAr)
+                                lastToolReply = if (isAr) "تم ضبط المنبه." else "Alarme réglée."
+                            }
+                            is ValidatedLlmAction.SuggestReminder -> {
+                                nextPending = PendingAction.ConfirmReminder(
+                                    title = act.title,
+                                    content = act.content,
+                                    category = act.category,
+                                    reminderAt = act.epochMillis,
+                                    formattedDateFr = act.formattedDate,
+                                )
+                                lastToolReply = if (isAr) {
+                                    "تأكيد التذكير « ${act.title} » في ${act.formattedDate}؟"
+                                } else {
+                                    "Confirmer le rappel « ${act.title} » pour ${act.formattedDate} ?"
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
                     return OverlayTurnOutcome(
                         userText = text,
-                        replyText = cascade.success.text,
-                        source = cascade.success.providerName,
-                        nextPending = null,
+                        replyText = success.text.ifBlank { lastToolReply ?: if (isAr) "تم التنفيذ." else "C’est fait." },
+                        source = if (isAr) "سحابة · ${success.providerName}" else "Cloud · ${success.providerName}",
+                        nextPending = nextPending,
                         nextDictation = DictationState(),
-                        linkedNoteId = relevant.firstOrNull()?.id,
+                        linkedNoteId = linkedId,
                     )
                 }
             }
         }
 
         // 5. Local LLM fallback if available/loaded
-        val activeModel = modelManager.getModelFile(settings.activeModelFileName)
-        if (llmEngine.isReady || activeModel != null) {
+        if (hasLocalModel) {
             if (!llmEngine.isReady && activeModel != null) {
                 val label = LocalModelCatalog.models.find { it.fileName == activeModel.name }?.displayName
                     ?: activeModel.name.removeSuffix(".litertlm")

@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -94,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.AiRoutingMode
 import com.example.data.ChatThreadEntity
 import com.example.data.CompanionMood
 import com.example.data.JournalEntryEntity
@@ -171,6 +174,9 @@ fun ParlerScreen(
     onOpenVoiceSettings: () -> Unit,
     onClearVoiceError: () -> Unit,
     onClearJournal: () -> Unit,
+    onWarmPhraseCache: () -> Unit = {},
+    micMuted: Boolean = false,
+    onToggleMicMute: (() -> Unit)? = null,
     threads: List<ChatThreadEntity> = emptyList(),
     activeThreadId: Long = 1L,
     onSelectThread: (Long) -> Unit = {},
@@ -197,6 +203,7 @@ fun ParlerScreen(
     onCreateTemplateNote: (QuickActionItem) -> Unit = {},
     dictationState: DictationState = DictationState(),
     onStopDictation: () -> Unit = {},
+    aiRoutingMode: AiRoutingMode = AiRoutingMode.LOCAL,
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
@@ -391,11 +398,56 @@ fun ParlerScreen(
                                 )
                             }
                         }
+                        if (aiRoutingMode != AiRoutingMode.LOCAL) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.testTag("header_cloud_mode_badge"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Cloud,
+                                        contentDescription = if (isArabic) "وضع سحابي" else "Mode Cloud",
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = if (aiRoutingMode == AiRoutingMode.HYBRID) {
+                                            if (isArabic) "هجين" else "Hybride"
+                                        } else {
+                                            if (isArabic) "سحابة" else "Cloud"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Right actions: Debug + Interactive Voice Mode
+                // Right actions: Mic Mute + Debug + Interactive Voice Mode
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onToggleMicMute != null) {
+                        IconButton(
+                            onClick = onToggleMicMute,
+                            modifier = Modifier.testTag("toggle_mic_mute_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                contentDescription = if (micMuted) {
+                                    if (isArabic) "تفعيل الميكروفون" else "Réactiver le micro"
+                                } else {
+                                    if (isArabic) "كتم الميكروفون" else "Couper le micro"
+                                },
+                                tint = if (micMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { showDebugSheet = true },
                         modifier = Modifier.testTag("open_debug_button"),
@@ -675,7 +727,7 @@ fun ParlerScreen(
                                 AssistantEditorialMessage(
                                     assistantName = assistantName,
                                     text = streamingReply.ifEmpty { "…" },
-                                    source = (llmState as? LlmEngineState.Ready)?.modelName ?: "Express",
+                                    source = if (aiRoutingMode == AiRoutingMode.API) "Cloud" else (llmState as? LlmEngineState.Ready)?.modelName ?: "Express",
                                     isStreaming = true,
                                     isArabic = isArabic,
                                     onReplay = null,
@@ -720,6 +772,16 @@ fun ParlerScreen(
                                         "تسمية الإملاء؟ قل اسماً أو اضغط تلقائي (« ${action.suggestedTitle} »)"
                                     } else {
                                         "Nommer la dictée ? Dis un nom ou touche Auto (« ${action.suggestedTitle} »)"
+                                    }
+                                    is PendingAction.ConfirmCall -> if (isArabic) {
+                                        "تأكيد فتح الاتصال بـ ${action.display}؟"
+                                    } else {
+                                        "Confirmer l’ouverture de l’appel vers ${action.display} ?"
+                                    }
+                                    is PendingAction.ConfirmSms -> if (isArabic) {
+                                        "تأكيد فتح مسودة رسالة إلى ${action.target.ifBlank { "الرسائل" }}؟"
+                                    } else {
+                                        "Confirmer l’ouverture du brouillon SMS vers ${action.target.ifBlank { "un contact" }} ?"
                                     }
                                 },
                                 style = MaterialTheme.typography.titleSmall,
@@ -1230,6 +1292,7 @@ fun ParlerScreen(
                 showDebugSheet = false
                 launchWithMicPermission(interactiveMode = false) { onStartListening() }
             },
+            onWarmPhraseCache = onWarmPhraseCache,
             onLogsCopied = {
                 onShowFeedback(if (isArabic) "تم نسخ سجل التشخيص." else "Logs copiés dans le presse-papiers.")
             },
@@ -1294,6 +1357,10 @@ private fun AssistantEditorialMessage(
             }
         }
         Column(modifier = Modifier.weight(1f)) {
+            val isCloudSource = source.startsWith("Cloud", ignoreCase = true) ||
+                source.startsWith("En ligne", ignoreCase = true) ||
+                source.contains("سحابة") ||
+                source.contains("عبر الإنترنت")
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1303,13 +1370,40 @@ private fun AssistantEditorialMessage(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = if (isStreaming) "• …" else "• $source",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (isCloudSource) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.testTag("message_cloud_badge"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Cloud,
+                                contentDescription = if (isArabic) "رد من السحابة" else "Réponse depuis le cloud",
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = source,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (isStreaming) "• …" else "• $source",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(

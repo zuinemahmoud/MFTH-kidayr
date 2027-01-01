@@ -52,8 +52,25 @@ class MemoApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        ) {
             container.localLlmEngine.releaseForLowMemory()
+            return
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            val totalGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+            val availMb = memInfo.availMem / (1024L * 1024L)
+            val tightRam = memInfo.lowMemory || totalGb < 5.5 || availMb < 900L
+            if (tightRam) {
+                container.localLlmEngine.releaseForLowMemory()
+            } else {
+                // Trim only the conversation KV session to spare RAM while keeping the model weights hot
+                container.localLlmEngine.resetConversationCache()
+            }
         }
     }
 

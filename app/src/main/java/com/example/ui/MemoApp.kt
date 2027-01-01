@@ -111,6 +111,8 @@ fun MemoApp(viewModel: MemoViewModel) {
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val activeNoteCount by viewModel.activeNoteCount.collectAsStateWithLifecycle()
     val learnedFacts by viewModel.learnedFacts.collectAsStateWithLifecycle()
+    val pendingEncryptedImportUri by viewModel.pendingEncryptedImportUri.collectAsStateWithLifecycle()
+    val micMuted by viewModel.micMuted.collectAsStateWithLifecycle()
     val pendingNoteIdToOpen by viewModel.pendingNoteIdToOpen.collectAsStateWithLifecycle()
     val pendingLaunchAction by viewModel.pendingLaunchAction.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
@@ -330,6 +332,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
                                 onClearVoiceError = viewModel.voiceManager::clearStatusMessage,
                                 onClearJournal = viewModel::clearJournal,
+                                onWarmPhraseCache = viewModel::warmPhraseCache,
                                 threads = threads,
                                 activeThreadId = activeThreadId,
                                 onSelectThread = viewModel::selectThread,
@@ -368,6 +371,9 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 },
                                 dictationState = dictationState,
                                 onStopDictation = viewModel::stopDictationByButton,
+                                micMuted = micMuted,
+                                onToggleMicMute = viewModel::toggleMicMuted,
+                                aiRoutingMode = settings.aiRoutingMode,
                             )
                         }
                         composable(MemoDestination.FICHES.route) {
@@ -448,6 +454,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                     }
                                     viewModel.voiceManager.speak(sample)
                                 },
+                                onWarmPhraseCache = viewModel::warmPhraseCache,
                                 onCheckStt = { viewModel.voiceManager.checkOnDeviceSpeechSupport(settings.appLanguage) },
                                 onDownloadFrenchPack = viewModel.voiceManager::triggerFrenchPackDownload,
                                 onOpenVoiceSettings = viewModel.voiceManager::openVoiceInputSettings,
@@ -456,7 +463,11 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onPickBackupFolder = viewModel::onBackupFolderSelected,
                                 onAutoBackupChange = viewModel::setAutoBackupEnabled,
                                 onExportNow = viewModel::exportNow,
-                                onImportFile = viewModel::importBackupFile,
+                                onImportFile = { uri -> viewModel.importBackupFile(uri) },
+                                pendingEncryptedImportUri = pendingEncryptedImportUri,
+                                onExportEncrypted = viewModel::exportEncryptedNow,
+                                onConfirmEncryptedImport = { uri, pass -> viewModel.importBackupFile(uri, pass) },
+                                onDismissEncryptedImport = viewModel::dismissPendingEncryptedImport,
                                 ramAdvice = viewModel.ramAdvice,
                                 llmState = llmState,
                                 installedModels = installedModels,
@@ -489,6 +500,7 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onAddLearnedFact = viewModel::addLearnedFact,
                                 onRemoveLearnedFact = viewModel::removeLearnedFact,
                                 onClearLearnedFacts = viewModel::clearLearnedFacts,
+                                onUpdateLearnedFact = viewModel::updateLearnedFact,
                                 onAssistantNameChange = viewModel::setAssistantName,
                                 onUserDisplayNameChange = viewModel::setUserDisplayName,
                                 onCompanionMoodChange = viewModel::setCompanionMood,
@@ -513,6 +525,16 @@ fun MemoApp(viewModel: MemoViewModel) {
                                 onSttAutoOfflineFallbackChange = viewModel::setSttAutoOfflineFallback,
                                 onFloatingBubbleEnabledChange = viewModel::setFloatingBubbleEnabled,
                                 onPickDownloadsFolder = viewModel::onDownloadsFolderSelected,
+                                onApplySoulProfile = viewModel::applySoulProfile,
+                                onUseTutoiementChange = viewModel::setUseTutoiement,
+                                onHumorLevelChange = viewModel::setHumorLevel,
+                                onReplyLengthChange = viewModel::setReplyLength,
+                                onSelectLiveVoice = viewModel::selectLiveTtsVoice,
+                                onProactivityLevelChange = viewModel::setProactivityLevel,
+                                onQuietHoursChange = viewModel::setQuietHours,
+                                onToggleProactiveMute = viewModel::setProactiveMutedUntilTomorrow,
+                                onAiRoutingModeChange = viewModel::setAiRoutingMode,
+                                onCloudPrivacyChange = viewModel::setCloudPrivacy,
                             )
                         }
                     }

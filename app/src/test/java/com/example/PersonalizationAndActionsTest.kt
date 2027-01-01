@@ -331,10 +331,12 @@ class PersonalizationAndActionsTest {
 
     @Test
     fun detectsCallSmsShareAndShoppingListCommands() = runBlocking {
-        val dial = engine.handleInput("appelle 0612345678", null, "Mémo", "fr")
+        val dialPrompt = engine.handleInput("appelle 0612345678", null, "Mémo", "fr")
+        val dial = engine.handleInput("oui", dialPrompt.pendingAction, "Mémo", "fr")
         assertEquals("0612345678", dial.dialTarget)
 
-        val sms = engine.handleInput("envoie un sms à 0612345678 : j'arrive", null, "Mémo", "fr")
+        val smsPrompt = engine.handleInput("envoie un sms à 0612345678 : j'arrive", null, "Mémo", "fr")
+        val sms = engine.handleInput("oui", smsPrompt.pendingAction, "Mémo", "fr")
         assertEquals("0612345678", sms.smsTarget)
         assertEquals("j'arrive", sms.smsBody)
 

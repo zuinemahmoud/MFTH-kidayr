@@ -8,6 +8,7 @@ import com.example.data.JournalEntryEntity
 import com.example.data.MemoNoteEntity
 import com.example.data.MemoRepository
 import com.example.domain.FrenchDateParser
+import com.example.domain.LearnedFact
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -28,6 +29,8 @@ data class ImportResult(
     val message: String,
     val notesImported: Int = 0,
     val journalImported: Int = 0,
+    val factsImported: Int = 0,
+    val needsPassphrase: Boolean = false,
 )
 
 class BackupManager(
@@ -38,6 +41,7 @@ class BackupManager(
         folderUri: Uri,
         includeDatedSnapshot: Boolean = false,
         assistantName: String = "Mémo",
+        learnedFacts: List<LearnedFact> = emptyList(),
     ): ExportResult =
         withContext(Dispatchers.IO) {
             try {
@@ -55,7 +59,7 @@ class BackupManager(
                 val now = System.currentTimeMillis()
                 val cleanName = assistantName.trim().ifBlank { "Mémo" }
 
-                val jsonPayload = buildJson(notes, journal, categories, threads, now, cleanName)
+                val jsonPayload = buildJson(notes, journal, categories, threads, learnedFacts, now, cleanName)
                 val markdownPayload = buildMarkdown(notes, journal, now, cleanName)
 
                 writeTextFile(tree, "memo-sauvegarde.json", "application/json", jsonPayload)
@@ -77,13 +81,75 @@ class BackupManager(
             }
         }
 
-    suspend fun importFromFile(fileUri: Uri): ImportResult =
+    suspend fun exportEncryptedToFolder(
+        folderUri: Uri,
+        passphrase: String,
+        assistantName: String = "Mémo",
+        learnedFacts: List<LearnedFact> = emptyList(),
+    ): ExportResult =
+        withContext(Dispatchers.IO) {
+            try {
+                if (passphrase.length < 6) {
+                    return@withContext ExportResult(false, "Le mot de passe doit contenir au moins 6 caractères.")
+                }
+                val tree = DocumentFile.fromTreeUri(context, folderUri)
+                    ?: return@withContext ExportResult(false, "Dossier de sauvegarde inaccessible. Choisis-le à nouveau.")
+                if (!tree.canWrite()) {
+                    return@withContext ExportResult(false, "Impossible d’écrire dans ce dossier. Vérifie l’autorisation.")
+                }
+
+                val notes = repository.getAllNotesSync()
+                val journal = repository.getAllJournalSync()
+                val categories = repository.getAllCategoriesSync()
+                val threads = repository.getAllThreadsSync()
+                val now = System.currentTimeMillis()
+                val cleanName = assistantName.trim().ifBlank { "Mémo" }
+
+                val plainJson = buildJson(notes, journal, categories, threads, learnedFacts, now, cleanName)
+                val encryptedEnvelope = BackupCrypto.encrypt(plainJson, passphrase)
+                val dayStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+                writeTextFile(tree, "memo-sauvegarde-chiffree-$dayStamp.memoenc.json", "application/json", encryptedEnvelope)
+
+                ExportResult(
+                    success = true,
+                    message = "Sauvegarde chiffrée (AES-256-GCM) créée : ${notes.size} fiche(s), ${journal.size} échange(s), ${learnedFacts.size} souvenir(s).",
+                    noteCount = notes.size,
+                    journalCount = journal.size,
+                )
+            } catch (e: Exception) {
+                ExportResult(false, "Erreur lors du chiffrement : ${e.localizedMessage ?: "inconnue"}")
+            }
+        }
+
+    suspend fun importFromFile(
+        fileUri: Uri,
+        passphrase: String? = null,
+        onRestoreLearnedFact: (suspend (String, String) -> Boolean)? = null,
+    ): ImportResult =
         withContext(Dispatchers.IO) {
             try {
                 val raw = context.contentResolver.openInputStream(fileUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: return@withContext ImportResult(false, "Impossible de lire le fichier sélectionné.")
 
-                val root = JSONObject(raw)
+                val jsonRaw = if (BackupCrypto.isEncryptedEnvelope(raw)) {
+                    if (passphrase.isNullOrEmpty()) {
+                        return@withContext ImportResult(
+                            success = false,
+                            message = "Sauvegarde chiffrée détectée. Entre le mot de passe pour restaurer.",
+                            needsPassphrase = true,
+                        )
+                    }
+                    BackupCrypto.decrypt(raw, passphrase).getOrElse { err ->
+                        return@withContext ImportResult(
+                            success = false,
+                            message = err.localizedMessage ?: "Mot de passe incorrect ou fichier altéré.",
+                        )
+                    }
+                } else {
+                    raw
+                }
+
+                val root = JSONObject(jsonRaw)
                 val categoriesArr = root.optJSONArray("categories") ?: JSONArray()
                 for (i in 0 until categoriesArr.length()) {
                     val obj = categoriesArr.optJSONObject(i) ?: continue
@@ -188,11 +254,26 @@ class BackupManager(
                     importedJournal++
                 }
 
+                var importedFacts = 0
+                if (onRestoreLearnedFact != null) {
+                    val factsArr = root.optJSONArray("learnedMemory") ?: JSONArray()
+                    for (i in 0 until factsArr.length()) {
+                        val obj = factsArr.optJSONObject(i) ?: continue
+                        val factText = obj.optString("fact", "").trim()
+                        val factCat = obj.optString("category", "Préférences").ifBlank { "Préférences" }
+                        if (factText.isNotEmpty() && onRestoreLearnedFact(factText, factCat)) {
+                            importedFacts++
+                        }
+                    }
+                }
+
+                val factsSuffix = if (importedFacts > 0) " et $importedFacts souvenir(s)" else ""
                 ImportResult(
                     success = true,
-                    message = "Import terminé : $importedNotes nouvelle(s) fiche(s) et $importedJournal échange(s) restaurés.",
+                    message = "Import terminé : $importedNotes nouvelle(s) fiche(s), $importedJournal échange(s)$factsSuffix restaurés.",
                     notesImported = importedNotes,
                     journalImported = importedJournal,
+                    factsImported = importedFacts,
                 )
             } catch (e: Exception) {
                 ImportResult(false, "Fichier JSON invalide ou illisible : ${e.localizedMessage ?: "erreur"}")
@@ -214,12 +295,13 @@ class BackupManager(
         journal: List<JournalEntryEntity>,
         categories: List<CustomCategoryEntity>,
         threads: List<com.example.data.ChatThreadEntity>,
+        learnedFacts: List<LearnedFact>,
         exportedAt: Long,
         assistantName: String,
     ): String {
         val root = JSONObject()
         root.put("app", assistantName)
-        root.put("formatVersion", 2)
+        root.put("formatVersion", 3)
         root.put("exportedAt", exportedAt)
         root.put("exportedAtReadable", FrenchDateParser.formatShortDate(exportedAt))
 
@@ -282,6 +364,18 @@ class BackupManager(
             )
         }
         root.put("journal", journalArr)
+
+        val factsArr = JSONArray()
+        for (f in learnedFacts) {
+            factsArr.put(
+                JSONObject()
+                    .put("id", f.id)
+                    .put("fact", f.fact)
+                    .put("category", f.category)
+                    .put("createdAt", f.createdAt)
+            )
+        }
+        root.put("learnedMemory", factsArr)
 
         return root.toString(2)
     }

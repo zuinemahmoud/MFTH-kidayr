@@ -74,11 +74,14 @@ fun VoiceLibrarySheet(
     onRefreshVoices: () -> Unit,
     onDownloadSttPack: (String) -> Unit,
     onOpenVoiceInputSettings: () -> Unit,
+    liveVoiceName: String? = null,
+    onSelectLiveVoice: ((TtsVoiceItem?) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val activeLang = if (isArabic) "ar" else "fr"
     var showAllLanguages by remember { mutableStateOf(false) }
     var offlineOnly by remember { mutableStateOf(false) }
+    var assignToLiveMode by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     val offlineInstalledCount = remember(voiceState.availableVoices) {
@@ -234,6 +237,66 @@ fun VoiceLibrarySheet(
                 )
             }
 
+            if (onSelectLiveVoice != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (isArabic) "تخصيص الصوت حسب الوضع" else "Voix par mode",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FilterChip(
+                                selected = !assignToLiveMode,
+                                onClick = { assignToLiveMode = false },
+                                label = { Text(if (isArabic) "المحادثة العادية" else "Discussion") },
+                            )
+                            FilterChip(
+                                selected = assignToLiveMode,
+                                onClick = { assignToLiveMode = true },
+                                label = {
+                                    Text(
+                                        if (isArabic) {
+                                            if (liveVoiceName.isNullOrBlank()) "الوضع المباشر (تلقائي)" else "الوضع المباشر ✓"
+                                        } else {
+                                            if (liveVoiceName.isNullOrBlank()) "Mode Live (auto)" else "Mode Live ✓"
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("voice_mode_live_chip"),
+                            )
+                            if (!liveVoiceName.isNullOrBlank()) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onSelectLiveVoice(null) },
+                                    label = { Text(if (isArabic) "مسح صوت Live" else "Réinit. Live") },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = if (isArabic) {
+                    "المحرك النشط: Android TTS (يعمل دون إنترنت للأصوات المثبتة) · محركا Piper وKokoro غير مضمّنين في هذه النسخة."
+                } else {
+                    "Moteur actif : Android TTS (hors ligne si voix installée) · Piper/Kokoro (sherpa-onnx) non inclus dans cette version."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             if (ttsSpeechRate != null && ttsPitch != null && onTtsRateChange != null && onTtsPitchChange != null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -316,10 +379,22 @@ fun VoiceLibrarySheet(
                     }
                 } else {
                     items(displayedVoices, key = { it.name }) { voice ->
+                        val selectedInTarget = if (assignToLiveMode && onSelectLiveVoice != null) {
+                            voice.name == liveVoiceName
+                        } else {
+                            voice.isSelected
+                        }
                         VoiceCatalogRow(
-                            voice = voice,
+                            voice = voice.copy(isSelected = selectedInTarget),
                             isArabic = isArabic,
-                            onSelect = { onSelectVoice(voice) },
+                            isLiveSlot = assignToLiveMode && voice.name == liveVoiceName,
+                            onSelect = {
+                                if (assignToLiveMode && onSelectLiveVoice != null) {
+                                    onSelectLiveVoice(voice)
+                                } else {
+                                    onSelectVoice(voice)
+                                }
+                            },
                             onPreview = { onPreviewVoice(voice) },
                             onInstall = onDownloadAndroidVoices,
                         )
@@ -353,6 +428,7 @@ fun VoiceLibrarySheet(
 private fun VoiceCatalogRow(
     voice: TtsVoiceItem,
     isArabic: Boolean,
+    isLiveSlot: Boolean = false,
     onSelect: () -> Unit,
     onPreview: () -> Unit,
     onInstall: () -> Unit,
@@ -431,6 +507,12 @@ private fun VoiceCatalogRow(
                             if (isArabic) "متاح للتحميل" else "À télécharger"
                         }
                     )
+                    voice.measuredFirstAudioMs?.let { ms ->
+                        append(" • ~${ms} ms")
+                    }
+                    if (isLiveSlot) {
+                        append(if (isArabic) " • Live" else " • Mode Live")
+                    }
                 }
                 Text(
                     text = badgeText,

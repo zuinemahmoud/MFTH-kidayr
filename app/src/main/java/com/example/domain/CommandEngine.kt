@@ -26,6 +26,16 @@ sealed class PendingAction {
         val suggestedTitle: String,
         val category: String,
     ) : PendingAction()
+
+    data class ConfirmCall(
+        val target: String,
+        val display: String,
+    ) : PendingAction()
+
+    data class ConfirmSms(
+        val target: String,
+        val body: String?,
+    ) : PendingAction()
 }
 
 data class CommandReply(
@@ -60,6 +70,18 @@ data class CommandReply(
     val smsBody: String? = null,
     val shareText: String? = null,
     val checklistItemsToAdd: List<String>? = null,
+    val stopTalking: Boolean = false,
+    val repeatLastReply: Boolean = false,
+    val undoLastAction: Boolean = false,
+    val correctLastText: String? = null,
+    val speechRateDelta: Float? = null,
+    val resetSpeechRate: Boolean = false,
+    val muteProactive: Boolean = false,
+    val flashlightOn: Boolean? = null,
+    val volumeCommand: DeviceActionHelper.VolumeCommand? = null,
+    val directionsQuery: String? = null,
+    val calendarEventTitle: String? = null,
+    val calendarEventTimeMs: Long? = null,
 )
 
 class CommandEngine(private val repository: MemoRepository) {
@@ -126,7 +148,50 @@ class CommandEngine(private val repository: MemoRepository) {
             }
         }
 
-        // 2. Immediate conversational continuation: "continue", "أكمل", "تابع", etc.
+        // 2. Immediate conversational controls: stop / repeat / continue (zero-LLM instant path!)
+        if (isStopCommand(norm, arNorm)) {
+            return CommandReply(
+                text = "",
+                stopTalking = true,
+                handledByRule = true,
+            )
+        }
+        if (isRepeatCommand(norm, arNorm)) {
+            return CommandReply(
+                text = "",
+                repeatLastReply = true,
+                handledByRule = true,
+            )
+        }
+        if (isUndoCommand(norm, arNorm)) {
+            return CommandReply(
+                text = "",
+                undoLastAction = true,
+                handledByRule = true,
+            )
+        }
+        extractCorrectionCommand(input, norm, arNorm)?.let { corrected ->
+            return CommandReply(
+                text = "",
+                correctLastText = corrected,
+                handledByRule = true,
+            )
+        }
+        detectSpeechRateControl(norm, arNorm)?.let { (delta, reset) ->
+            return CommandReply(
+                text = "",
+                speechRateDelta = delta,
+                resetSpeechRate = reset,
+                handledByRule = true,
+            )
+        }
+        if (isMuteProactiveCommand(norm, arNorm)) {
+            return CommandReply(
+                text = "",
+                muteProactive = true,
+                handledByRule = true,
+            )
+        }
         if (isContinuationIntent(norm) || isContinuationIntentAr(arNorm)) {
             return CommandReply(
                 text = "",
@@ -217,10 +282,14 @@ class CommandEngine(private val repository: MemoRepository) {
         }
         extractSmsCommand(input, norm, arNorm)?.let { (target, body) ->
             val useAr = replyInAr || isAr
+            val preview = target.ifBlank { if (useAr) "الرسائل" else "un contact" }
             return CommandReply(
-                text = if (useAr) "أفتح تطبيق الرسائل." else "J’ouvre tes messages.",
-                smsTarget = target,
-                smsBody = body,
+                text = if (useAr) {
+                    "تأكيد فتح مسودة رسالة إلى $preview؟ (نعم / لا)"
+                } else {
+                    "Confirmer l’ouverture du brouillon SMS vers $preview ? (oui / non)"
+                },
+                pendingAction = PendingAction.ConfirmSms(target = target, body = body),
                 handledByRule = true,
             )
         }
@@ -228,8 +297,51 @@ class CommandEngine(private val repository: MemoRepository) {
             val useAr = replyInAr || isAr
             val display = target.ifBlank { if (useAr) "الهاتف" else "le clavier" }
             return CommandReply(
-                text = if (useAr) "أفتح الاتصال: $display." else "J’ouvre l’appel vers $display.",
-                dialTarget = target,
+                text = if (useAr) {
+                    "تأكيد فتح الاتصال بـ $display؟ (نعم / لا)"
+                } else {
+                    "Confirmer l’ouverture de l’appel vers $display ? (oui / non)"
+                },
+                pendingAction = PendingAction.ConfirmCall(target = target, display = display),
+                handledByRule = true,
+            )
+        }
+
+        // 2e-bis. Flashlight, volume, directions & calendar shortcuts (zero extra permissions)
+        extractFlashlightCommand(norm, arNorm)?.let { enable ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (enable) {
+                    if (useAr) "جاري تشغيل المصباح." else "J’allume la lampe."
+                } else {
+                    if (useAr) "جاري إطفاء المصباح." else "J’éteins la lampe."
+                },
+                flashlightOn = enable,
+                handledByRule = true,
+            )
+        }
+        extractVolumeCommand(norm, arNorm)?.let { volCmd ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أعدّل مستوى الصوت." else "Je règle le volume.",
+                volumeCommand = volCmd,
+                handledByRule = true,
+            )
+        }
+        extractDirectionsCommand(input, norm, arNorm)?.let { dest ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أفتح المسار نحو « $dest »." else "J’ouvre l’itinéraire vers « $dest ».",
+                directionsQuery = dest,
+                handledByRule = true,
+            )
+        }
+        extractCalendarCommand(input, norm, arNorm)?.let { (title, timeMs) ->
+            val useAr = replyInAr || isAr
+            return CommandReply(
+                text = if (useAr) "أفتح التقويم لإضافة « $title »." else "J’ouvre l’agenda pour « $title ».",
+                calendarEventTitle = title,
+                calendarEventTimeMs = timeMs,
                 handledByRule = true,
             )
         }
@@ -478,7 +590,13 @@ class CommandEngine(private val repository: MemoRepository) {
             )
         }
 
-        // 10. List upcoming reminders
+        // 10. Today's schedule / programme du jour (instant Room query, no LLM!)
+        if (isTodayScheduleQuery(norm, arNorm)) {
+            val useAr = replyInAr || isTodayScheduleQueryAr(arNorm)
+            return buildTodayScheduleReply(useAr)
+        }
+
+        // 10b. List upcoming reminders
         if (norm.contains("mes rappels") || norm.contains("liste les rappels") || norm == "rappels" ||
             arNorm.contains("تذكيراتي") || arNorm == "التذكيرات" || arNorm == "تذكيرات"
         ) {
@@ -601,6 +719,17 @@ class CommandEngine(private val repository: MemoRepository) {
                     clearPending = true,
                 )
             }
+            is PendingAction.ConfirmCall -> CommandReply(
+                text = if (isAr) "أفتح الاتصال بـ ${pending.display}." else "J’ouvre l’appel vers ${pending.display}.",
+                dialTarget = pending.target,
+                clearPending = true,
+            )
+            is PendingAction.ConfirmSms -> CommandReply(
+                text = if (isAr) "أفتح مسودة الرسالة." else "J’ouvre le brouillon SMS.",
+                smsTarget = pending.target,
+                smsBody = pending.body,
+                clearPending = true,
+            )
         }
     }
 
@@ -1216,5 +1345,221 @@ class CommandEngine(private val repository: MemoRepository) {
             return "__LATEST__"
         }
         return null
+    }
+
+    private fun isStopCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?', ',')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟', '،')
+        return clean in setOf("stop", "arrete", "arrete toi", "chut", "silence", "tais toi", "tais-toi", "pause") ||
+            cleanAr in setOf("توقف", "قف", "اصمت", "اسكت", "توقف عن الكلام", "كفي", "كفى")
+    }
+
+    private fun isRepeatCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?', ',')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟', '،')
+        return clean in setOf("repete", "repete ca", "repete s'il te plait", "redire", "redis", "qu'est-ce que tu as dit", "qu est ce que tu as dit") ||
+            cleanAr in setOf("اعد", "كرر", "اعد ذلك", "ماذا قلت", "لم اسمع")
+    }
+
+    private fun isUndoCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?', ',')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟', '،')
+        return clean in setOf("annule", "annuler", "annule ca", "annule le dernier", "annule la derniere", "defais", "defaire", "reviens en arriere", "efface le dernier") ||
+            cleanAr in setOf("الغ", "الغاء", "الغي", "تراجع", "تراجع عن ذلك", "الغ ذلك", "امسح الاخيرة", "احذف الاخيرة")
+    }
+
+    private fun extractCorrectionCommand(original: String, norm: String, arNorm: String): String? {
+        val frPrefixes = listOf(
+            "corrige :", "corrige:", "corrige par ", "corrige en ", "corrige ",
+            "non je voulais dire ", "non, je voulais dire ", "je voulais dire ",
+            "je veux dire ", "rectifie ", "rectifie :", "rectifie:",
+        )
+        for (p in frPrefixes) {
+            if (norm.startsWith(p) && original.length > p.length) {
+                val tail = original.substring(p.length).trim().trim('"', '«', '»', ' ')
+                if (tail.isNotEmpty()) return tail
+            }
+        }
+        val arPrefixes = listOf("صحح :", "صحح:", "صحح ", "عدل :", "عدل:", "عدل ", "اقصد ", "قصدي ", "بل اقصد ", "لا قصدي ")
+        for (p in arPrefixes) {
+            if (arNorm.startsWith(p) && original.length > p.length) {
+                val tail = original.substring(p.length).trim().trim('"', '«', '»', ' ')
+                if (tail.isNotEmpty()) return tail
+            }
+        }
+        return null
+    }
+
+    private fun detectSpeechRateControl(norm: String, arNorm: String): Pair<Float?, Boolean>? {
+        val clean = norm.trim(' ', '.', '!', '?', ',')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟', '،')
+        if (clean in setOf("vitesse normale", "debit normal", "rythme normal", "parle normalement") ||
+            cleanAr in setOf("السرعه العاديه", "سرعه عاديه", "تحدث بشكل طبيعي")
+        ) {
+            return null to true
+        }
+        if (clean in setOf("plus lentement", "parle plus lentement", "moins vite", "ralentis", "ralenti", "un peu plus lentement", "doucement") ||
+            clean.contains("plus lentement") ||
+            cleanAr in setOf("ابطا", "ابطء", "تحدث ببطء", "ببطء اكثر", "ببطء", "اخف سرعه") ||
+            arNorm.contains("ببطء") || arNorm.contains("ابطا")
+        ) {
+            return -0.15f to false
+        }
+        if (clean in setOf("plus vite", "parle plus vite", "accelere", "un peu plus vite", "plus rapide") ||
+            clean.contains("plus vite") ||
+            cleanAr in setOf("اسرع", "تحدث اسرع", "بسرعه اكثر", "اسرع قليلا") ||
+            arNorm.contains("اسرع")
+        ) {
+            return 0.15f to false
+        }
+        return null
+    }
+
+    private fun isMuteProactiveCommand(norm: String, arNorm: String): Boolean {
+        val clean = norm.trim(' ', '.', '!', '?', ',')
+        val cleanAr = arNorm.trim(' ', '.', '!', '؟', '،')
+        return clean in setOf(
+            "ne me derange plus", "ne me derange pas", "silence jusqu'a demain",
+            "silence jusqu a demain", "tais toi jusqu'a demain", "mode discret",
+            "arrete les notifications", "plus de notifications",
+        ) || cleanAr in setOf("لا تزعجني", "صمت حتى الغد", "اوقف الاشعارات", "لا ترسل اشعارات")
+    }
+
+    private fun extractFlashlightCommand(norm: String, arNorm: String): Boolean? {
+        val hasLampFr = norm.contains("lampe") || norm.contains("torche")
+        val hasLampAr = arNorm.contains("مصباح") || arNorm.contains("فلاش") || arNorm.contains("كشاف")
+        if (!hasLampFr && !hasLampAr) return null
+        val off = norm.contains("etein") || norm.contains("coupe") || norm.contains("arrete") ||
+            norm.contains("off") || norm.contains("ferme") ||
+            arNorm.contains("اطف") || arNorm.contains("اغلق") || arNorm.contains("اوقف")
+        val on = norm.contains("allum") || norm.contains("active") || norm.contains("met") ||
+            norm.contains("ouvre") || norm.contains("on") ||
+            arNorm.contains("شغل") || arNorm.contains("افتح") || arNorm.contains("ضوء")
+        return when {
+            off -> false
+            on -> true
+            else -> null
+        }
+    }
+
+    private fun extractVolumeCommand(norm: String, arNorm: String): DeviceActionHelper.VolumeCommand? {
+        val hasVolFr = norm.contains("volume") || norm.contains("le son")
+        val hasVolAr = arNorm.contains("صوت")
+        if (!hasVolFr && !hasVolAr) return null
+        return when {
+            norm.contains("coupe") || norm.contains("muet") || norm.contains("silence") || arNorm.contains("اكتم") || arNorm.contains("كتم") ->
+                DeviceActionHelper.VolumeCommand.MUTE
+            norm.contains("remet") || norm.contains("reactive") || norm.contains("retabli") || arNorm.contains("اعد الصوت") ->
+                DeviceActionHelper.VolumeCommand.UNMUTE
+            norm.contains("monte") || norm.contains("augmente") || norm.contains("plus fort") || arNorm.contains("ارفع") || arNorm.contains("علي") ->
+                DeviceActionHelper.VolumeCommand.UP
+            norm.contains("baisse") || norm.contains("diminue") || norm.contains("moins fort") || arNorm.contains("اخفض") || arNorm.contains("نقص") ->
+                DeviceActionHelper.VolumeCommand.DOWN
+            else -> null
+        }
+    }
+
+    private fun extractDirectionsCommand(original: String, norm: String, arNorm: String): String? {
+        val frPrefixes = listOf(
+            "itineraire vers ", "itineraire pour ", "itineraire a ",
+            "emmene-moi a ", "emmene moi a ", "emmene-moi au ", "emmene moi au ",
+            "guide-moi vers ", "guide moi vers ", "direction ", "navigue vers ",
+        )
+        for (p in frPrefixes) {
+            if (norm.startsWith(p) && original.length > p.length) {
+                val dest = original.substring(p.length).trim(' ', '.', '!', '?', '"', '«', '»')
+                if (dest.isNotEmpty()) return dest
+            }
+        }
+        val arPrefixes = listOf("طريق الي ", "طريق إلى ", "خذني الي ", "خذني إلى ", "اتجاه ", "المسار الي ", "المسار إلى ")
+        for (p in arPrefixes) {
+            if ((arNorm.startsWith(p) || original.startsWith(p)) && original.length > p.length) {
+                val dest = original.substring(p.length).trim(' ', '.', '!', '؟', '"')
+                if (dest.isNotEmpty()) return dest
+            }
+        }
+        return null
+    }
+
+    private fun extractCalendarCommand(original: String, norm: String, arNorm: String): Pair<String, Long?>? {
+        val frPrefixes = listOf(
+            "ajoute a l'agenda ", "ajoute a l agenda ", "ajoute a mon agenda ",
+            "cree un evenement ", "ajoute au calendrier ", "met dans l'agenda ",
+        )
+        for (p in frPrefixes) {
+            if (norm.startsWith(p) && original.length > p.length) {
+                val body = original.substring(p.length).trim(' ', '.', '!', '?', ':')
+                if (body.isNotEmpty()) {
+                    val parsed = FrenchDateParser.parse(body)
+                    val title = (parsed?.cleanedText ?: body).ifBlank { body }
+                    return title to parsed?.epochMillis
+                }
+            }
+        }
+        val arPrefixes = listOf("اضف الي التقويم ", "أضف إلى التقويم ", "اضف للتقويم ", "اضف موعد في التقويم ")
+        for (p in arPrefixes) {
+            if ((arNorm.startsWith(p) || original.startsWith(p)) && original.length > p.length) {
+                val body = original.substring(p.length).trim(' ', '.', '!', '؟', ':')
+                if (body.isNotEmpty()) {
+                    val parsed = FrenchDateParser.parse(body)
+                    val title = (parsed?.cleanedText ?: body).ifBlank { body }
+                    return title to parsed?.epochMillis
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isTodayScheduleQueryAr(arNorm: String): Boolean =
+        arNorm.contains("برنامجي") ||
+            arNorm.contains("برنامج اليوم") ||
+            arNorm.contains("جدول اليوم") ||
+            arNorm.contains("ما لدي اليوم") ||
+            arNorm.contains("مواعيد اليوم")
+
+    private fun isTodayScheduleQuery(norm: String, arNorm: String): Boolean =
+        norm.contains("programme du jour") ||
+            norm.contains("mon programme") ||
+            norm.contains("mon planning") ||
+            norm.contains("agenda du jour") ||
+            norm.contains("mon agenda") ||
+            norm.contains("qu'est-ce que j'ai aujourd") ||
+            norm.contains("qu est ce que j ai aujourd") ||
+            norm.contains("quoi aujourd'hui") ||
+            norm.contains("quoi de prevu aujourd") ||
+            isTodayScheduleQueryAr(arNorm)
+
+    private suspend fun buildTodayScheduleReply(useAr: Boolean): CommandReply {
+        val all = repository.getAllNotesSync().filter { !it.isDeleted }
+        val cal = java.util.Calendar.getInstance()
+        val year = cal.get(java.util.Calendar.YEAR)
+        val dayOfYear = cal.get(java.util.Calendar.DAY_OF_YEAR)
+
+        val todayReminders = all.filter { note ->
+            val rem = note.reminderAt ?: return@filter false
+            val rc = java.util.Calendar.getInstance().apply { timeInMillis = rem }
+            rc.get(java.util.Calendar.YEAR) == year && rc.get(java.util.Calendar.DAY_OF_YEAR) == dayOfYear
+        }.sortedBy { it.reminderAt ?: Long.MAX_VALUE }
+
+        val pinnedTasks = all.filter { it.isPinned && it.reminderAt == null }.take(3)
+        if (todayReminders.isEmpty() && pinnedTasks.isEmpty()) {
+            return CommandReply(
+                if (useAr) "ليس لديك أي مواعيد أو مهام مجدولة اليوم."
+                else "Tu n’as rien de prévu dans ton programme du jour."
+            )
+        }
+
+        val lines = buildList {
+            for (r in todayReminders.take(5)) {
+                val rem = r.reminderAt ?: continue
+                val formatted = if (useAr) FrenchDateParser.formatArabicDateTime(rem) else FrenchDateParser.formatFrenchDateTime(rem)
+                add("• ${r.title} ($formatted)")
+            }
+            for (p in pinnedTasks) {
+                add(if (useAr) "• [مثبّت] ${p.title}" else "• [Épinglé] ${p.title}")
+            }
+        }
+        val header = if (useAr) "برنامجك اليوم:" else "Voici ton programme du jour :"
+        return CommandReply("$header\n${lines.joinToString("\n")}")
     }
 }

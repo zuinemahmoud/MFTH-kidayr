@@ -35,6 +35,17 @@ enum class SttEngineMode(val labelFr: String, val labelAr: String) {
     VOSK("Vosk Hors ligne", "Vosk دون إنترنت"),
 }
 
+enum class AiRoutingMode(val labelFr: String, val labelAr: String) {
+    LOCAL("Local (défaut)", "محلي (افتراضي)"),
+    HYBRID("Hybride", "هجين"),
+    API("API Cloud", "سحابة API");
+
+    companion object {
+        fun fromKey(raw: String?): AiRoutingMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LOCAL
+    }
+}
+
 enum class SaveBehavior(
     val labelFr: String,
     val subtitleFr: String,
@@ -118,6 +129,24 @@ data class MemoSettings(
     val bargeInSensitivity: Float = 0.65f,
     val floatingBubbleEnabled: Boolean = false,
     val downloadsFolderUri: String? = null,
+    val soulProfile: String = "AMI",
+    val useTutoiement: Boolean = true,
+    val humorLevel: Int = 1,
+    val replyLength: Int = 1,
+    val liveTtsVoiceName: String? = null,
+    val reminderTtsVoiceName: String? = null,
+    val proactivityLevel: String = "NORMAL",
+    val quietHoursEnabled: Boolean = true,
+    val quietStartHour: Int = 22,
+    val quietEndHour: Int = 8,
+    val proactiveMutedUntilMs: Long = 0L,
+    val proactiveCountDay: String = "",
+    val proactiveCountToday: Int = 0,
+    val preparedBriefText: String = "",
+    val aiRoutingMode: AiRoutingMode = AiRoutingMode.LOCAL,
+    val cloudSendNotesContext: Boolean = true,
+    val cloudSendLearnedMemory: Boolean = true,
+    val cloudSendRecentHistory: Boolean = false,
 )
 
 private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStore(name = "memo_settings")
@@ -128,7 +157,21 @@ class MemoPreferences(private val context: Context) {
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val STT_ENGINE_MODE = stringPreferencesKey("stt_engine_mode")
         val SELECTED_TTS_VOICE = stringPreferencesKey("selected_tts_voice")
+        val LIVE_TTS_VOICE = stringPreferencesKey("live_tts_voice")
+        val REMINDER_TTS_VOICE = stringPreferencesKey("reminder_tts_voice")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val SOUL_PROFILE = stringPreferencesKey("soul_profile")
+        val USE_TUTOIEMENT = booleanPreferencesKey("use_tutoiement")
+        val HUMOR_LEVEL = intPreferencesKey("humor_level")
+        val REPLY_LENGTH = intPreferencesKey("reply_length")
+        val PROACTIVITY_LEVEL = stringPreferencesKey("proactivity_level")
+        val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val QUIET_START_HOUR = intPreferencesKey("quiet_start_hour")
+        val QUIET_END_HOUR = intPreferencesKey("quiet_end_hour")
+        val PROACTIVE_MUTED_UNTIL = longPreferencesKey("proactive_muted_until")
+        val PROACTIVE_COUNT_DAY = stringPreferencesKey("proactive_count_day")
+        val PROACTIVE_COUNT_TODAY = intPreferencesKey("proactive_count_today")
+        val PREPARED_BRIEF_TEXT = stringPreferencesKey("prepared_brief_text")
         val JOURNAL_ENABLED = booleanPreferencesKey("journal_enabled")
         val SAVE_BEHAVIOR = stringPreferencesKey("save_behavior")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
@@ -172,6 +215,10 @@ class MemoPreferences(private val context: Context) {
         val STT_AUTO_OFFLINE_FALLBACK = booleanPreferencesKey("stt_auto_offline_fallback")
         val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
         val DOWNLOADS_FOLDER_URI = stringPreferencesKey("downloads_folder_uri")
+        val AI_ROUTING_MODE = stringPreferencesKey("ai_routing_mode")
+        val CLOUD_SEND_NOTES_CONTEXT = booleanPreferencesKey("cloud_send_notes_context")
+        val CLOUD_SEND_LEARNED_MEMORY = booleanPreferencesKey("cloud_send_learned_memory")
+        val CLOUD_SEND_RECENT_HISTORY = booleanPreferencesKey("cloud_send_recent_history")
     }
 
     val settingsFlow: Flow<MemoSettings> = context.memoDataStore.data.map { prefs ->
@@ -232,6 +279,25 @@ class MemoPreferences(private val context: Context) {
             bargeInSensitivity = prefs[Keys.BARGE_IN_SENSITIVITY] ?: 0.65f,
             floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: false,
             downloadsFolderUri = prefs[Keys.DOWNLOADS_FOLDER_URI],
+            soulProfile = prefs[Keys.SOUL_PROFILE] ?: "AMI",
+            useTutoiement = prefs[Keys.USE_TUTOIEMENT] ?: true,
+            humorLevel = (prefs[Keys.HUMOR_LEVEL] ?: 1).coerceIn(0, 2),
+            replyLength = (prefs[Keys.REPLY_LENGTH] ?: 1).coerceIn(0, 2),
+            liveTtsVoiceName = prefs[Keys.LIVE_TTS_VOICE],
+            reminderTtsVoiceName = prefs[Keys.REMINDER_TTS_VOICE],
+            proactivityLevel = prefs[Keys.PROACTIVITY_LEVEL] ?: "NORMAL",
+            quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: true,
+            quietStartHour = (prefs[Keys.QUIET_START_HOUR] ?: 22).coerceIn(0, 23),
+            quietEndHour = (prefs[Keys.QUIET_END_HOUR] ?: 8).coerceIn(0, 23),
+            proactiveMutedUntilMs = prefs[Keys.PROACTIVE_MUTED_UNTIL] ?: 0L,
+            proactiveCountDay = prefs[Keys.PROACTIVE_COUNT_DAY].orEmpty(),
+            proactiveCountToday = prefs[Keys.PROACTIVE_COUNT_TODAY] ?: 0,
+            preparedBriefText = prefs[Keys.PREPARED_BRIEF_TEXT].orEmpty(),
+            aiRoutingMode = prefs[Keys.AI_ROUTING_MODE]?.let { AiRoutingMode.fromKey(it) }
+                ?: if (prefs[Keys.ONLINE_MODE_ENABLED] == true) AiRoutingMode.API else AiRoutingMode.LOCAL,
+            cloudSendNotesContext = prefs[Keys.CLOUD_SEND_NOTES_CONTEXT] ?: true,
+            cloudSendLearnedMemory = prefs[Keys.CLOUD_SEND_LEARNED_MEMORY] ?: true,
+            cloudSendRecentHistory = prefs[Keys.CLOUD_SEND_RECENT_HISTORY] ?: false,
         )
     }
 
@@ -305,7 +371,30 @@ class MemoPreferences(private val context: Context) {
     }
 
     suspend fun setOnlineModeEnabled(enabled: Boolean) {
-        context.memoDataStore.edit { it[Keys.ONLINE_MODE_ENABLED] = enabled }
+        context.memoDataStore.edit { prefs ->
+            prefs[Keys.ONLINE_MODE_ENABLED] = enabled
+            if (!enabled) {
+                prefs[Keys.AI_ROUTING_MODE] = AiRoutingMode.LOCAL.name
+            } else {
+                val cur = AiRoutingMode.fromKey(prefs[Keys.AI_ROUTING_MODE])
+                prefs[Keys.AI_ROUTING_MODE] = if (cur == AiRoutingMode.LOCAL) AiRoutingMode.API.name else cur.name
+            }
+        }
+    }
+
+    suspend fun setAiRoutingMode(mode: AiRoutingMode) {
+        context.memoDataStore.edit { prefs ->
+            prefs[Keys.AI_ROUTING_MODE] = mode.name
+            prefs[Keys.ONLINE_MODE_ENABLED] = mode != AiRoutingMode.LOCAL
+        }
+    }
+
+    suspend fun setCloudPrivacy(sendNotes: Boolean, sendMemory: Boolean, sendHistory: Boolean) {
+        context.memoDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_SEND_NOTES_CONTEXT] = sendNotes
+            prefs[Keys.CLOUD_SEND_LEARNED_MEMORY] = sendMemory
+            prefs[Keys.CLOUD_SEND_RECENT_HISTORY] = sendHistory
+        }
     }
 
     suspend fun setOnlineTtsEnabled(enabled: Boolean) {
@@ -443,5 +532,62 @@ class MemoPreferences(private val context: Context) {
         context.memoDataStore.edit {
             if (uri.isNullOrBlank()) it.remove(Keys.DOWNLOADS_FOLDER_URI) else it[Keys.DOWNLOADS_FOLDER_URI] = uri
         }
+    }
+
+    suspend fun setSoulProfile(profileKey: String) {
+        context.memoDataStore.edit { it[Keys.SOUL_PROFILE] = profileKey }
+    }
+
+    suspend fun setUseTutoiement(enabled: Boolean) {
+        context.memoDataStore.edit { it[Keys.USE_TUTOIEMENT] = enabled }
+    }
+
+    suspend fun setHumorLevel(level: Int) {
+        context.memoDataStore.edit { it[Keys.HUMOR_LEVEL] = level.coerceIn(0, 2) }
+    }
+
+    suspend fun setReplyLength(level: Int) {
+        context.memoDataStore.edit { it[Keys.REPLY_LENGTH] = level.coerceIn(0, 2) }
+    }
+
+    suspend fun setLiveTtsVoiceName(voiceName: String?) {
+        context.memoDataStore.edit {
+            if (voiceName.isNullOrBlank()) it.remove(Keys.LIVE_TTS_VOICE) else it[Keys.LIVE_TTS_VOICE] = voiceName
+        }
+    }
+
+    suspend fun setReminderTtsVoiceName(voiceName: String?) {
+        context.memoDataStore.edit {
+            if (voiceName.isNullOrBlank()) it.remove(Keys.REMINDER_TTS_VOICE) else it[Keys.REMINDER_TTS_VOICE] = voiceName
+        }
+    }
+
+    suspend fun setProactivityLevel(levelKey: String) {
+        context.memoDataStore.edit { it[Keys.PROACTIVITY_LEVEL] = levelKey }
+    }
+
+    suspend fun setQuietHours(enabled: Boolean, startHour: Int, endHour: Int) {
+        context.memoDataStore.edit {
+            it[Keys.QUIET_HOURS_ENABLED] = enabled
+            it[Keys.QUIET_START_HOUR] = startHour.coerceIn(0, 23)
+            it[Keys.QUIET_END_HOUR] = endHour.coerceIn(0, 23)
+        }
+    }
+
+    suspend fun setProactiveMutedUntil(untilMs: Long) {
+        context.memoDataStore.edit { it[Keys.PROACTIVE_MUTED_UNTIL] = untilMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun recordProactiveSentToday(dayKey: String) {
+        context.memoDataStore.edit { prefs ->
+            val currentDay = prefs[Keys.PROACTIVE_COUNT_DAY].orEmpty()
+            val count = if (currentDay == dayKey) (prefs[Keys.PROACTIVE_COUNT_TODAY] ?: 0) else 0
+            prefs[Keys.PROACTIVE_COUNT_DAY] = dayKey
+            prefs[Keys.PROACTIVE_COUNT_TODAY] = count + 1
+        }
+    }
+
+    suspend fun setPreparedBriefText(text: String) {
+        context.memoDataStore.edit { it[Keys.PREPARED_BRIEF_TEXT] = text }
     }
 }

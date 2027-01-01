@@ -7,7 +7,10 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import androidx.core.content.ContextCompat
+import com.example.domain.AppDiagnostics
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
@@ -15,6 +18,9 @@ import kotlin.math.sqrt
 /**
  * Lightweight microphone voice-activity detector used ONLY while TTS is speaking
  * in interactive/hands-free mode so the user can interrupt naturally by speaking.
+ *
+ * Uses hardware AcousticEchoCanceler (AEC) and NoiseSuppressor (NS) when supported
+ * by the device so speaker output does not trigger false self-interruptions.
  */
 class AutoBargeInMonitor(
     private val context: Context,
@@ -24,12 +30,17 @@ class AutoBargeInMonitor(
     private val sessionSeq = AtomicInteger(0)
     @Volatile private var workerThread: Thread? = null
     @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile var aecActive: Boolean = false
+        private set
+    @Volatile var nsActive: Boolean = false
+        private set
 
     fun isRunning(): Boolean = running.get()
 
     @SuppressLint("MissingPermission")
     fun start(
         sensitivity: Float,
+        onAudioFxReady: ((aec: Boolean, ns: Boolean) -> Unit)? = null,
         onSpeechDetected: () -> Unit,
     ) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -63,6 +74,9 @@ class AutoBargeInMonitor(
                 }
             audioRecord = record
 
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
+
             try {
                 if (record.state != AudioRecord.STATE_INITIALIZED ||
                     !running.get() ||
@@ -70,13 +84,36 @@ class AutoBargeInMonitor(
                 ) {
                     return@Thread
                 }
+
+                // Attach hardware Acoustic Echo Cancellation & Noise Suppression when available
+                val sessionId = record.audioSessionId
+                aec = runCatching {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    } else null
+                }.getOrNull()
+                ns = runCatching {
+                    if (NoiseSuppressor.isAvailable()) {
+                        NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    } else null
+                }.getOrNull()
+
+                aecActive = aec?.enabled == true
+                nsActive = ns?.enabled == true
+                onAudioFxReady?.invoke(aecActive, nsActive)
+                AppDiagnostics.log(
+                    "STT",
+                    "Barge-in audio FX: AEC=${if (aecActive) "ON" else "OFF"}, NS=${if (nsActive) "ON" else "OFF"}",
+                )
+
                 record.startRecording()
 
                 var calibrationFrames = 0
                 var baselineSum = 0.0
                 var baselineRms = 420.0
                 var consecutiveSpikes = 0
-                val maxCalibrationFrames = 9 // ~360ms to adapt to speaker echo floor
+                // Wait ~360ms to learn residual echo floor (even shorter once AEC is active)
+                val maxCalibrationFrames = if (aecActive) 6 else 10
 
                 while (running.get() && sessionSeq.get() == mySession && !Thread.currentThread().isInterrupted) {
                     val read = record.read(buffer, 0, buffer.size)
@@ -89,25 +126,41 @@ class AutoBargeInMonitor(
                     if (read <= 0) continue
 
                     var sumSq = 0.0
+                    var zeroCrossings = 0
+                    var prev = buffer[0]
                     for (i in 0 until read) {
-                        val s = buffer[i].toDouble()
+                        val cur = buffer[i]
+                        val s = cur.toDouble()
                         sumSq += s * s
+                        if (i > 0 && ((cur >= 0 && prev < 0) || (cur < 0 && prev >= 0))) {
+                            zeroCrossings++
+                        }
+                        prev = cur
                     }
                     val rms = sqrt(sumSq / read)
+                    val zcr = zeroCrossings.toDouble() / read.toDouble()
 
                     if (calibrationFrames < maxCalibrationFrames) {
                         baselineSum += rms
                         calibrationFrames++
                         if (calibrationFrames == maxCalibrationFrames) {
-                            baselineRms = (baselineSum / maxCalibrationFrames).coerceAtLeast(220.0)
+                            baselineRms = (baselineSum / maxCalibrationFrames).coerceAtLeast(200.0)
                         }
                         continue
                     }
 
-                    val threshold = maxOf(minAbsoluteRms, baselineRms * ratioThreshold)
-                    if (rms > threshold) {
+                    // Human speech generally stays within a mid-band ZCR; filter out steady hum or sharp clicks/hiss
+                    val speechLikeZcr = zcr in 0.015..0.38
+                    val effectiveRatio = if (aecActive) (ratioThreshold * 0.90f).coerceAtLeast(1.45f) else ratioThreshold
+                    val threshold = maxOf(minAbsoluteRms, baselineRms * effectiveRatio)
+                    val requiredConsecutive = if (aecActive) 3 else 4
+
+                    if (rms > threshold && speechLikeZcr) {
                         consecutiveSpikes++
-                        if (consecutiveSpikes >= 4 && sessionSeq.get() == mySession && triggered.compareAndSet(false, true)) {
+                        if (consecutiveSpikes >= requiredConsecutive &&
+                            sessionSeq.get() == mySession &&
+                            triggered.compareAndSet(false, true)
+                        ) {
                             running.set(false)
                             onSpeechDetected()
                             break
@@ -115,13 +168,17 @@ class AutoBargeInMonitor(
                     } else {
                         consecutiveSpikes = 0
                         // Slowly track ambient drift while capping upward spike drift
-                        baselineRms = (baselineRms * 0.96 + rms * 0.04).coerceIn(200.0, 2800.0)
+                        baselineRms = (baselineRms * 0.96 + rms * 0.04).coerceIn(180.0, 2800.0)
                     }
                 }
             } catch (_: Throwable) {
                 // Gracefully exit if mic becomes unavailable
             } finally {
                 running.set(false)
+                aecActive = false
+                nsActive = false
+                runCatching { aec?.release() }
+                runCatching { ns?.release() }
                 runCatching {
                     if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         record.stop()

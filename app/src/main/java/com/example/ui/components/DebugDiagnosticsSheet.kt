@@ -30,7 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.MemoApplication
 import com.example.domain.AppDiagnostics
 import com.example.domain.DiagLevel
 import com.example.llm.LlmEngineState
@@ -61,6 +64,7 @@ fun DebugDiagnosticsSheet(
     onDismiss: () -> Unit,
     onTestTts: () -> Unit,
     onTestStt: () -> Unit,
+    onWarmPhraseCache: () -> Unit = {},
     onLogsCopied: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -69,6 +73,14 @@ fun DebugDiagnosticsSheet(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.FRANCE) }
+    var showLatencyDashboard by remember { mutableStateOf(false) }
+    var cacheRefreshTick by remember { mutableStateOf(0) }
+    val appContainer = (context.applicationContext as? MemoApplication)?.container
+    val kvWarm = appContainer?.localLlmEngine?.isKvSessionWarm ?: false
+    val cachedPhrasesCount = remember(context, showLatencyDashboard, cacheRefreshTick, snapshot.events.size) {
+        context.applicationContext.cacheDir.resolve("tts_phrases").listFiles()
+            ?.count { it.isFile && it.length() > 128L } ?: 0
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -105,6 +117,14 @@ fun DebugDiagnosticsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                OutlinedButton(
+                    onClick = { showLatencyDashboard = true },
+                    modifier = Modifier.testTag("open_latency_dashboard_button"),
+                ) {
+                    Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isArabic) "الكمون" else "Latence")
+                }
             }
 
             // Metrics Grid
@@ -128,6 +148,10 @@ fun DebugDiagnosticsSheet(
                     MetricLine(
                         label = if (isArabic) "زمن تهيئة TTS" else "Init TTS",
                         value = snapshot.ttsInitMs?.let { "$it ms" } ?: "—",
+                    )
+                    MetricLine(
+                        label = if (isArabic) "إلغاء الصدى / الضوضاء" else "Audio FX (AEC / NS)",
+                        value = "${if (voiceState.aecActive) "AEC ON" else "AEC —"} · ${if (voiceState.nsActive) "NS ON" else "NS —"}",
                     )
                     MetricLine(
                         label = if (isArabic) "آخر استجابة" else "Dernière latence",
@@ -253,6 +277,21 @@ fun DebugDiagnosticsSheet(
                 }
             }
         }
+    }
+
+    if (showLatencyDashboard) {
+        LatencyDashboardSheet(
+            isArabic = isArabic,
+            assistantName = assistantName,
+            cachedPhraseCount = cachedPhrasesCount,
+            kvSessionWarm = kvWarm,
+            onWarmPhraseCache = {
+                onWarmPhraseCache()
+                cacheRefreshTick++
+            },
+            onDismiss = { showLatencyDashboard = false },
+            onReportCopied = onLogsCopied,
+        )
     }
 }
 

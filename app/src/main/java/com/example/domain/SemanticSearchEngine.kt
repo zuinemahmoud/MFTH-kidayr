@@ -8,6 +8,14 @@ import kotlin.math.sqrt
  * and character trigram cosine similarity. Works 100% offline with zero bundled model.
  * Structured as a clean provider boundary ready to accept EmbeddingGemma 2 vectors later.
  */
+/**
+ * Clean boundary allowing a future on-device dense embedding model (e.g. EmbeddingGemma)
+ * to plug in without changing search or RAG callers.
+ */
+interface LocalEmbeddingProvider {
+    fun similarity(query: String, document: String): Double
+}
+
 object SemanticSearchEngine {
     private val CONCEPT_CLUSTERS: List<Set<String>> = listOf(
         setOf("medecin", "docteur", "dentiste", "sante", "hopital", "pharmacie", "ordonnance", "clinique", "malade", "rdv",
@@ -55,9 +63,21 @@ object SemanticSearchEngine {
 
     private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9\\u0600-\\u06FF]+")
 
-    fun search(notes: List<MemoNoteEntity>, rawQuery: String, minScore: Double = 0.14): List<MemoNoteEntity> {
+    fun search(
+        notes: List<MemoNoteEntity>,
+        rawQuery: String,
+        minScore: Double = 0.14,
+        denseProvider: LocalEmbeddingProvider? = null,
+    ): List<MemoNoteEntity> = searchWithScores(notes, rawQuery, minScore, denseProvider).map { it.first }
+
+    fun searchWithScores(
+        notes: List<MemoNoteEntity>,
+        rawQuery: String,
+        minScore: Double = 0.14,
+        denseProvider: LocalEmbeddingProvider? = null,
+    ): List<Pair<MemoNoteEntity, Double>> {
         val query = rawQuery.trim()
-        if (query.isEmpty()) return notes
+        if (query.isEmpty()) return notes.map { it to 0.0 }
 
         val normalizedQuery = normalizeText(query)
         val qVec = buildVector(normalizedQuery)
@@ -68,13 +88,18 @@ object SemanticSearchEngine {
                 val rawDoc = "${note.title} ${note.title} ${note.content} ${note.category} ${note.tags}"
                 val normalizedDoc = normalizeText(rawDoc)
                 val docVec = buildVector(normalizedDoc)
-                val score = cosineSimilarity(qVec, docVec)
+                val lexicalConceptScore = cosineSimilarity(qVec, docVec)
+                val denseScore = denseProvider?.similarity(query, rawDoc)?.coerceIn(0.0, 1.0)
+                val baseScore = if (denseScore != null) {
+                    0.55 * lexicalConceptScore + 0.45 * denseScore
+                } else {
+                    lexicalConceptScore
+                }
                 val exactBoost = if (normalizedDoc.contains(normalizedQuery)) 0.35 else 0.0
-                note to (score + exactBoost)
+                note to (baseScore + exactBoost)
             }
             .filter { it.second >= minScore }
             .sortedWith(compareByDescending<Pair<MemoNoteEntity, Double>> { it.second }.thenByDescending { it.first.updatedAt })
-            .map { it.first }
     }
 
     private fun normalizeText(input: String): String =

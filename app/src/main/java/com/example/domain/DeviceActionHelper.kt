@@ -406,6 +406,150 @@ object DeviceActionHelper {
         return openAppByName(context, "musique", isArabic)
     }
 
+    /**
+     * Opens the user's Calendar app pre-filled with a plan step or reminder via
+     * zero-permission Intent.ACTION_INSERT (no READ_CALENDAR / WRITE_CALENDAR needed).
+     */
+    fun openCalendarInsert(
+        context: Context,
+        title: String,
+        description: String = "",
+        beginTimeMs: Long? = null,
+        isArabic: Boolean = false,
+    ): Pair<Boolean, String> {
+        val cleanTitle = title.trim().ifBlank { if (isArabic) "تذكير" else "Étape de plan" }
+        return try {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
+                data = android.provider.CalendarContract.Events.CONTENT_URI
+                putExtra(android.provider.CalendarContract.Events.TITLE, cleanTitle)
+                if (description.isNotBlank()) {
+                    putExtra(android.provider.CalendarContract.Events.DESCRIPTION, description.trim())
+                }
+                if (beginTimeMs != null) {
+                    putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginTimeMs)
+                    putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, beginTimeMs + 3_600_000L)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true to (if (isArabic) "أفتح التقويم لإضافة « $cleanTitle »." else "J’ouvre l’agenda pour « $cleanTitle ».")
+            } else {
+                false to (if (isArabic) "لم أجد تطبيق تقويم على جهازك." else "Aucune application d’agenda disponible.")
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح التقويم: ${e.localizedMessage ?: "خطأ"}" else "Impossible d’ouvrir l’agenda : ${e.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    enum class VolumeCommand {
+        UP,
+        DOWN,
+        MUTE,
+        UNMUTE,
+    }
+
+    /**
+     * Toggles the rear camera torch via CameraManager.setTorchMode (zero CAMERA permission required).
+     */
+    fun setFlashlight(context: Context, enable: Boolean, isArabic: Boolean = false): Pair<Boolean, String> {
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+                ?: return false to (if (isArabic) "المصباح غير متاح على هذا الجهاز." else "Lampe torche indisponible sur cet appareil.")
+            val torchId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false to (if (isArabic) "لم يتم العثور على مصباح فلاش." else "Aucun flash détecté sur cet appareil.")
+
+            cm.setTorchMode(torchId, enable)
+            true to if (enable) {
+                if (isArabic) "تم تشغيل المصباح." else "Lampe allumée."
+            } else {
+                if (isArabic) "تم إطفاء المصباح." else "Lampe éteinte."
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر التحكم في المصباح: ${e.localizedMessage ?: "خطأ"}" else "Impossible de piloter la lampe : ${e.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    /**
+     * Adjusts media stream volume via AudioManager (zero permissions required).
+     */
+    fun adjustVolume(context: Context, command: VolumeCommand, isArabic: Boolean = false): Pair<Boolean, String> {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                ?: return false to (if (isArabic) "تعذر التحكم في الصوت." else "Contrôle du volume indisponible.")
+            when (command) {
+                VolumeCommand.UP -> {
+                    am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_RAISE,
+                        android.media.AudioManager.FLAG_SHOW_UI,
+                    )
+                    true to (if (isArabic) "رفعت مستوى الصوت." else "Je monte le volume.")
+                }
+                VolumeCommand.DOWN -> {
+                    am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_LOWER,
+                        android.media.AudioManager.FLAG_SHOW_UI,
+                    )
+                    true to (if (isArabic) "خفضت مستوى الصوت." else "Je baisse le volume.")
+                }
+                VolumeCommand.MUTE -> {
+                    am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_MUTE,
+                        android.media.AudioManager.FLAG_SHOW_UI,
+                    )
+                    true to (if (isArabic) "تم كتم الصوت." else "Son coupé.")
+                }
+                VolumeCommand.UNMUTE -> {
+                    am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_UNMUTE,
+                        android.media.AudioManager.FLAG_SHOW_UI,
+                    )
+                    true to (if (isArabic) "تم إعادة تشغيل الصوت." else "Son rétabli.")
+                }
+            }
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر تعديل الصوت." else "Impossible de régler le volume.")
+        }
+    }
+
+    /**
+     * Opens turn-by-turn directions or map search via geo: URI (zero location permission required).
+     */
+    fun openDirections(context: Context, destination: String, isArabic: Boolean = false): Pair<Boolean, String> {
+        val clean = destination.trim()
+        if (clean.isBlank()) {
+            return false to (if (isArabic) "حدد الوجهة المطلوبة." else "Précise ta destination.")
+        }
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        return try {
+            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (geoIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(geoIntent)
+            } else {
+                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(webIntent)
+            }
+            true to (if (isArabic) "أفتح المسار نحو « $clean »." else "J’ouvre l’itinéraire vers « $clean ».")
+        } catch (e: Exception) {
+            false to (if (isArabic) "تعذر فتح الخريطة." else "Impossible d’ouvrir la carte.")
+        }
+    }
+
     fun formatDuration(totalSeconds: Int, isArabic: Boolean = false): String {
         val h = totalSeconds / 3600
         val m = (totalSeconds % 3600) / 60

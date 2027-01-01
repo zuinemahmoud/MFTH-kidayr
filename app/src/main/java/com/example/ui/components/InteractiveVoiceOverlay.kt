@@ -527,13 +527,15 @@ fun InteractiveVoiceOverlay(
                             Text(
                                 if (isArabic) {
                                     if (bargeInAutoEnabled) {
-                                        if (voiceState.autoBargeInActive) "كشف الصوت نشط…" else "مقاطعة تلقائية"
+                                        val fx = if (voiceState.aecActive) " · AEC" else ""
+                                        if (voiceState.autoBargeInActive) "كشف الصوت نشط$fx" else "مقاطعة تلقائية"
                                     } else {
                                         "مقاطعة باللمس فقط"
                                     }
                                 } else {
                                     if (bargeInAutoEnabled) {
-                                        if (voiceState.autoBargeInActive) "Coupure voix active…" else "Coupure auto"
+                                        val fx = if (voiceState.aecActive) " · AEC" else ""
+                                        if (voiceState.autoBargeInActive) "Coupure voix active$fx" else "Coupure auto"
                                     } else {
                                         "Coupure manuelle"
                                     }

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,9 +47,11 @@ fun LearnedMemoryCard(
     onAddFact: (String, String) -> Unit,
     onRemoveFact: (String) -> Unit,
     onClearAll: () -> Unit,
+    onUpdateFact: ((String, String, String) -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var editingFact by remember { mutableStateOf<LearnedFact?>(null) }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -144,6 +147,18 @@ fun LearnedMemoryCard(
                                         text = item.fact,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
+                                }
+                                if (onUpdateFact != null) {
+                                    IconButton(
+                                        onClick = { editingFact = item },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = if (isArabic) "تعديل هذه الذكرى" else "Corriger ce souvenir",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = { onRemoveFact(item.id) },
@@ -265,6 +280,61 @@ fun LearnedMemoryCard(
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text(if (isArabic) "إلغاء" else "Annuler") }
+            },
+        )
+    }
+
+    editingFact?.let { target ->
+        var editedText by remember(target.id) { mutableStateOf(target.fact) }
+        var editedCategory by remember(target.id) { mutableStateOf(target.category) }
+        val categoryOptions = if (isArabic) {
+            listOf("التفضيلات", "العائلة", "العمل", "العادات", "متفرقات")
+        } else {
+            listOf("Préférences", "Entourage", "Travail", "Habitudes", "Divers")
+        }
+        AlertDialog(
+            onDismissRequest = { editingFact = null },
+            title = { Text(if (isArabic) "تصحيح الذكرى" else "Corriger ce souvenir") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it },
+                        label = { Text(if (isArabic) "المعلومة" else "Information mémorisée") },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(if (isArabic) "التصنيف :" else "Catégorie :", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        categoryOptions.take(3).forEach { cat ->
+                            FilterChip(
+                                selected = editedCategory == cat,
+                                onClick = { editedCategory = cat },
+                                label = { Text(cat) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editedText.isNotBlank()) {
+                            onUpdateFact?.invoke(target.id, editedText, editedCategory)
+                            editingFact = null
+                        }
+                    },
+                    enabled = editedText.isNotBlank(),
+                ) {
+                    Text(if (isArabic) "حفظ" else "Enregistrer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingFact = null }) { Text(if (isArabic) "إلغاء" else "Annuler") }
             },
         )
     }

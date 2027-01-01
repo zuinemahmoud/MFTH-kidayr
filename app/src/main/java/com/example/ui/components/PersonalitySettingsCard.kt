@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.domain.CompanionProfile
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -48,6 +49,14 @@ fun PersonalitySettingsCard(
     onPsychologyToneChange: (String) -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
     onFastAnswerModeChange: (Boolean) -> Unit,
+    soulProfileKey: String = "AMI",
+    useTutoiement: Boolean = true,
+    humorLevel: Int = 1,
+    replyLength: Int = 1,
+    onApplyProfile: ((CompanionProfile) -> Unit)? = null,
+    onUseTutoiementChange: ((Boolean) -> Unit)? = null,
+    onHumorLevelChange: ((Int) -> Unit)? = null,
+    onReplyLengthChange: ((Int) -> Unit)? = null,
 ) {
     var nameInput by remember(assistantName) { mutableStateOf(assistantName) }
     var instructionsInput by remember(customInstructions) { mutableStateOf(customInstructions) }
@@ -123,6 +132,33 @@ fun PersonalitySettingsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            // 0. One-tap Soul Profiles (Ami / Coach / Assistant)
+            if (onApplyProfile != null) {
+                Text(
+                    if (isArabic) "ملف الشخصية الجاهز" else "Profil prêt à l’emploi",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompanionProfile.entries.forEach { profile ->
+                        FilterChip(
+                            selected = soulProfileKey.equals(profile.name, ignoreCase = true),
+                            onClick = { onApplyProfile(profile) },
+                            label = { Text(if (isArabic) profile.labelAr else profile.labelFr) },
+                            modifier = Modifier.testTag("soul_profile_chip_${profile.name.lowercase()}"),
+                        )
+                    }
+                }
+                val activeProfile = CompanionProfile.fromKey(soulProfileKey)
+                Text(
+                    text = if (isArabic) activeProfile.descAr else activeProfile.descFr,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
             // 1. Assistant Name
             OutlinedTextField(
                 value = nameInput,
@@ -179,6 +215,67 @@ fun PersonalitySettingsCard(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+            // 2b. Soul fine controls: Tutoiement / Humor / Reply Length
+            if (onUseTutoiementChange != null && onHumorLevelChange != null && onReplyLengthChange != null) {
+                Text(
+                    if (isArabic) "أسلوب المخاطبة" else "Tutoiement & ton",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = useTutoiement,
+                        onClick = { onUseTutoiementChange(true) },
+                        label = { Text(if (isArabic) "أسلوب ودود" else "Tutoiement") },
+                    )
+                    FilterChip(
+                        selected = !useTutoiement,
+                        onClick = { onUseTutoiementChange(false) },
+                        label = { Text(if (isArabic) "أسلوب رسمي" else "Vouvoiement") },
+                    )
+                }
+
+                Text(
+                    if (isArabic) "روح الدعابة" else "Humour",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val humorLabels = if (isArabic) listOf("جاد", "خفيف", "مرح") else listOf("Sérieux", "Léger", "Taquin")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    humorLabels.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = humorLevel == idx,
+                            onClick = { onHumorLevelChange(idx) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                Text(
+                    if (isArabic) "طول الإجابة" else "Longueur des réponses",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val lengthLabels = if (isArabic) listOf("قصير جداً", "متوازن", "مفصّل") else listOf("Ultra-court", "Équilibré", "Détaillé")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    lengthLabels.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = replyLength == idx,
+                            onClick = { onReplyLengthChange(idx) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            }
 
             // 3. Personality Style Presets
             Text(

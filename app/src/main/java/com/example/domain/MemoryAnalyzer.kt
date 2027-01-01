@@ -82,7 +82,9 @@ object MemoryAnalyzer {
     }
 
     /**
-     * Selects the most relevant notes for a user prompt using normalized token scoring + recency boost.
+     * Selects the most relevant notes for a user prompt by fusing exact lexical
+     * token/title matching with on-device semantic concept/trigram similarity
+     * so the LLM only reads genuinely useful context (even with synonyms).
      */
     fun selectRelevantNotes(notes: List<MemoNoteEntity>, query: String, limit: Int = 6): List<MemoNoteEntity> {
         val active = notes.filter { !it.isDeleted }
@@ -90,6 +92,12 @@ object MemoryAnalyzer {
         if (qTokens.isEmpty()) {
             return active.sortedWith(compareByDescending<MemoNoteEntity> { it.isPinned }.thenByDescending { it.updatedAt }).take(limit)
         }
+
+        val semanticScores = SemanticSearchEngine.searchWithScores(
+            notes = active,
+            rawQuery = query,
+            minScore = 0.16,
+        ).associate { it.first.id to it.second }
 
         return active
             .map { note ->
@@ -100,6 +108,10 @@ object MemoryAnalyzer {
                     if (tok in titleTokens) score += 3.0
                     if (tok in bodyTokens) score += 1.5
                     if (titleTokens.any { it.startsWith(tok) || tok.startsWith(it) }) score += 1.0
+                }
+                val sem = semanticScores[note.id] ?: 0.0
+                if (sem > 0.0) {
+                    score += sem * 4.5
                 }
                 if (note.isPinned && score > 0) score += 0.5
                 note to score

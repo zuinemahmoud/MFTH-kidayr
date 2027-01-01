@@ -48,20 +48,37 @@ class ReminderReceiver : BroadcastReceiver() {
 
                 if (isDailyRitual) {
                     if (prefs == null || !prefs.ritualNotificationEnabled) return@launch
-                    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                    val title = if (isAr) {
-                        if (hour < 16) "صباح الخير · $companionName" else "مساء الخير · $companionName"
-                    } else {
-                        if (hour < 16) "Petit coucou du matin · $companionName" else "Petit point du soir · $companionName"
+                    val nowMs = System.currentTimeMillis()
+                    val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+                    val todayKey = com.example.domain.ProactivePolicy.todayKey(nowMs)
+                    val sentToday = if (prefs.proactiveCountDay == todayKey) prefs.proactiveCountToday else 0
+                    val (busy, dnd) = com.example.domain.ProactivePolicy.isDeviceBusy(context)
+                    val decision = com.example.domain.ProactivePolicy.evaluate(
+                        level = com.example.domain.ProactivityLevel.fromKey(prefs.proactivityLevel),
+                        sentToday = sentToday,
+                        quietHoursEnabled = prefs.quietHoursEnabled,
+                        quietStartHour = prefs.quietStartHour,
+                        quietEndHour = prefs.quietEndHour,
+                        nowHour = hour,
+                        mutedUntilMs = prefs.proactiveMutedUntilMs,
+                        nowMs = nowMs,
+                        isCallOrMediaActive = busy,
+                        isDndActive = dnd,
+                    )
+                    if (decision is com.example.domain.ProactiveDecision.Allow) {
+                        val allNotes = app.container.repository.getAllNotesSync()
+                        val body = prefs.preparedBriefText.takeIf { it.isNotBlank() }
+                            ?: com.example.domain.ProactivePolicy.buildMorningBrief(allNotes, userName, isAr, nowMs)
+                        val title = if (isAr) {
+                            "موجز الصباح · $companionName"
+                        } else {
+                            "Brief du matin · $companionName"
+                        }
+                        postNotification(context, 900_002, title, body)
+                        app.container.preferences.recordProactiveSentToday(todayKey)
+                    } else if (decision is com.example.domain.ProactiveDecision.Suppress) {
+                        AppDiagnostics.log("Proactif", "Brief du matin différé (${decision.reason})")
                     }
-                    val body = if (isAr) {
-                        val hello = if (userName.isNotEmpty()) "كيف حالك اليوم يا $userName؟" else "كيف حالك اليوم؟"
-                        if (hour < 16) "$hello شاركني مزاجك لنبدأ اليوم معاً." else "$hello خذ لحظة لتخبرني كيف مضى يومك."
-                    } else {
-                        val hello = if (userName.isNotEmpty()) "Comment te sens-tu $userName ?" else "Comment te sens-tu ?"
-                        if (hour < 16) "$hello Viens faire ton petit check-in du matin." else "$hello Prends une minute pour faire le point sur ta journée."
-                    }
-                    postNotification(context, 900_002, title, body)
                     ReminderScheduler.scheduleDailyRitual(
                         context = context,
                         enabled = true,
@@ -73,32 +90,32 @@ class ReminderReceiver : BroadcastReceiver() {
 
                 if (isSummary) {
                     if (prefs == null || !prefs.eveningSummaryEnabled) return@launch
-
-                    val startOfDay = Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, 0)
-                        set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
-
-                    val todayNotes = app.container.repository.getAllNotesSync()
-                        .filter { !it.isDeleted && it.createdAt >= startOfDay }
-
-                    val notifTitle = if (isAr) "ملخص المساء · $companionName" else "Récap du soir · $companionName"
-                    val summaryText = if (isAr) {
-                        if (todayNotes.isEmpty()) {
-                            "لم تُضف ملاحظات جديدة اليوم. أتمنى لك مساءً هادئاً!"
-                        } else {
-                            "${todayNotes.size} ملاحظة أُضيفت اليوم: ${todayNotes.take(3).joinToString("، ") { it.title }}"
-                        }
-                    } else {
-                        if (todayNotes.isEmpty()) {
-                            "Aucune nouvelle fiche aujourd’hui. Passe une douce soirée !"
-                        } else {
-                            "${todayNotes.size} fiche${if (todayNotes.size > 1) "s" else ""} ajoutée${if (todayNotes.size > 1) "s" else ""} aujourd’hui : ${todayNotes.take(3).joinToString(", ") { it.title }}"
-                        }
+                    val nowMs = System.currentTimeMillis()
+                    val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+                    val todayKey = com.example.domain.ProactivePolicy.todayKey(nowMs)
+                    val sentToday = if (prefs.proactiveCountDay == todayKey) prefs.proactiveCountToday else 0
+                    val (busy, dnd) = com.example.domain.ProactivePolicy.isDeviceBusy(context)
+                    val decision = com.example.domain.ProactivePolicy.evaluate(
+                        level = com.example.domain.ProactivityLevel.fromKey(prefs.proactivityLevel),
+                        sentToday = sentToday,
+                        quietHoursEnabled = prefs.quietHoursEnabled,
+                        quietStartHour = prefs.quietStartHour,
+                        quietEndHour = prefs.quietEndHour,
+                        nowHour = hour,
+                        mutedUntilMs = prefs.proactiveMutedUntilMs,
+                        nowMs = nowMs,
+                        isCallOrMediaActive = busy,
+                        isDndActive = dnd,
+                    )
+                    if (decision is com.example.domain.ProactiveDecision.Allow) {
+                        val allNotes = app.container.repository.getAllNotesSync()
+                        val notifTitle = if (isAr) "ملخص المساء · $companionName" else "Bilan du soir · $companionName"
+                        val summaryText = com.example.domain.ProactivePolicy.buildEveningRecap(allNotes, isAr, nowMs)
+                        postNotification(context, 900_001, notifTitle, summaryText)
+                        app.container.preferences.recordProactiveSentToday(todayKey)
+                    } else if (decision is com.example.domain.ProactiveDecision.Suppress) {
+                        AppDiagnostics.log("Proactif", "Bilan du soir différé (${decision.reason})")
                     }
-                    postNotification(context, 900_001, notifTitle, summaryText)
                     ReminderScheduler.scheduleEveningSummary(
                         context,
                         true,

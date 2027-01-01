@@ -86,6 +86,7 @@ data class TtsVoiceItem(
     val isOffline: Boolean,
     val isInstalled: Boolean,
     val isSelected: Boolean,
+    val measuredFirstAudioMs: Long? = null,
 )
 
 data class SttPackInfo(
@@ -115,6 +116,8 @@ data class VoiceUiState(
     val sttPacks: List<SttPackInfo> = defaultSttPacks(),
     val statusMessage: String? = null,
     val autoBargeInActive: Boolean = false,
+    val aecActive: Boolean = false,
+    val nsActive: Boolean = false,
     val lastErrorCode: Int? = null,
     val lastErrorKind: SttErrorKind? = null,
     val isRetrying: Boolean = false,
@@ -145,14 +148,18 @@ class VoiceManager(
     private var sttPauseMs: Int = 1800
     private var sttAutoOfflineFallback: Boolean = true
     private val pendingUtteranceIds = ConcurrentHashMap.newKeySet<String>()
+    private val utteranceStartTimes = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val measuredVoiceLatencyMs = ConcurrentHashMap<String, Long>()
     private val speechGeneration = AtomicInteger(0)
     private val listenSessionSeq = AtomicInteger(0)
     private val isCheckingAllSttPacks = AtomicBoolean(false)
     @Volatile private var isReleased: Boolean = false
     private var lastListenStartMs: Long = 0L
+    private var lastEndOfSpeechMs: Long = 0L
     private var retriedNativeFallback: Boolean = false
     private var retriedOnDeviceFallback: Boolean = false
 
+    private val phraseCache = PhraseCacheManager(appContext)
     private val bargeInMonitor = AutoBargeInMonitor(appContext)
     @Volatile private var bargeInAutoEnabled: Boolean = true
     @Volatile private var bargeInSensitivity: Float = 0.65f
@@ -269,7 +276,12 @@ class VoiceManager(
     private fun startBargeInIfAllowed() {
         if (!bargeInAutoEnabled || !allowActiveBargeIn || isReleased) return
         if (bargeInMonitor.isRunning()) return
-        bargeInMonitor.start(bargeInSensitivity) {
+        bargeInMonitor.start(
+            sensitivity = bargeInSensitivity,
+            onAudioFxReady = { aec, ns ->
+                _uiState.update { it.copy(aecActive = aec, nsActive = ns) }
+            },
+        ) {
             runOnMain {
                 if (isReleased || !_uiState.value.isSpeaking) return@runOnMain
                 AppDiagnostics.log("STT", "Interruption vocale auto détectée")
@@ -277,7 +289,13 @@ class VoiceManager(
                 onBargeInDetected?.invoke()
             }
         }
-        _uiState.update { it.copy(autoBargeInActive = bargeInMonitor.isRunning()) }
+        _uiState.update {
+            it.copy(
+                autoBargeInActive = bargeInMonitor.isRunning(),
+                aecActive = bargeInMonitor.aecActive,
+                nsActive = bargeInMonitor.nsActive,
+            )
+        }
     }
 
     private fun stopBargeInMonitor(waitBriefly: Boolean = false) {
@@ -698,6 +716,22 @@ class VoiceManager(
                     override fun onStart(utteranceId: String?) {
                         val genPrefix = utteranceId?.substringBefore(":")?.toIntOrNull()
                         if (genPrefix != null && genPrefix != speechGeneration.get()) return
+                        if (utteranceId != null) {
+                            utteranceStartTimes.remove(utteranceId)?.let { (voiceId, t0) ->
+                                val elapsed = (System.currentTimeMillis() - t0).coerceIn(1L, 15_000L)
+                                val prev = measuredVoiceLatencyMs[voiceId]
+                                val smoothed = if (prev == null) elapsed else (prev + elapsed) / 2L
+                                measuredVoiceLatencyMs[voiceId] = smoothed
+                                _uiState.update { state ->
+                                    state.copy(
+                                        availableVoices = state.availableVoices.map { item ->
+                                            if (item.name == voiceId) item.copy(measuredFirstAudioMs = smoothed) else item
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        AppDiagnostics.recordFirstAudio()
                         _uiState.update { it.copy(isSpeaking = true) }
                         startBargeInIfAllowed()
                     }
@@ -799,6 +833,7 @@ class VoiceManager(
                     isOffline = !v.isNetworkConnectionRequired,
                     isInstalled = installed,
                     isSelected = v.name == activeId,
+                    measuredFirstAudioMs = measuredVoiceLatencyMs[v.name],
                 )
             }
             .sortedWith(
@@ -824,6 +859,27 @@ class VoiceManager(
             "TTS",
             "Voix active: $activeName (${catalog.size} voix détectées${initElapsedMs?.let { ", init ${it}ms" }.orEmpty()})",
         )
+        if (ok && offlineOk) {
+            phraseCache.warmCache(tts, currentLang, activeId, speechRate)
+        }
+    }
+
+    fun warmPhraseCache() {
+        val tts = textToSpeech ?: return
+        if (_uiState.value.ttsReady) {
+            phraseCache.warmCache(tts, currentLang, _uiState.value.selectedVoiceId, speechRate)
+        }
+    }
+
+    fun cachedPhraseCount(): Int = phraseCache.cachedCount()
+
+    fun playCachedCue(phrase: CachedPhrase): Boolean {
+        if (!ttsEnabled) return false
+        return phraseCache.playIfCached(phrase)
+    }
+
+    fun stopCachedCue() {
+        phraseCache.stop()
     }
 
     private fun isNotInstalled(voice: Voice): Boolean =
@@ -840,8 +896,11 @@ class VoiceManager(
         return "$localeLabel • $qualityBadge ($tag)"
     }
 
-    fun startListening() {
+    @Volatile private var followUpListenActive: Boolean = false
+
+    fun startListening(isFollowUp: Boolean = false) {
         stopSpeaking()
+        followUpListenActive = isFollowUp
         retriedNativeFallback = false
         retriedOnDeviceFallback = false
         startListeningInternal(forceSystemNative = false, forceOnDevice = false)
@@ -889,6 +948,7 @@ class VoiceManager(
             val mySession = listenSessionSeq.incrementAndGet()
             destroyRecognizerOnly()
             lastListenStartMs = System.currentTimeMillis()
+            lastEndOfSpeechMs = 0L
 
             val modeLabel = if (useOnDevice) "Android Hors ligne" else "Android Natif"
             _uiState.update {
@@ -937,6 +997,7 @@ class VoiceManager(
 
                     override fun onEndOfSpeech() {
                         if (!isCurrentSession()) return
+                        lastEndOfSpeechMs = System.currentTimeMillis()
                         _uiState.update { it.copy(isListening = false, rmsDb = 0f) }
                     }
 
@@ -1008,13 +1069,14 @@ class VoiceManager(
                             }
                         }
 
-                        val quietSilenceInLive = liveModeActive && kind == SttErrorKind.SILENCE
+                        val quietSilence = (liveModeActive || followUpListenActive) && kind == SttErrorKind.SILENCE
+                        followUpListenActive = false
                         _uiState.update {
                             it.copy(
                                 isListening = false,
                                 partialTranscript = "",
                                 rmsDb = 0f,
-                                statusMessage = if (quietSilenceInLive) null else msg,
+                                statusMessage = if (quietSilence) null else msg,
                                 lastErrorCode = error,
                                 lastErrorKind = kind,
                                 isRetrying = false,
@@ -1040,6 +1102,10 @@ class VoiceManager(
                             )
                         }
                         if (text.isNotEmpty()) {
+                            if (lastEndOfSpeechMs > 0L) {
+                                AppDiagnostics.recordSttFinalization(System.currentTimeMillis() - lastEndOfSpeechMs)
+                                lastEndOfSpeechMs = 0L
+                            }
                             AppDiagnostics.log("STT", "Transcription reçue (${text.length} car.)")
                             onFinalTranscript(text)
                         } else if (liveModeActive) {
@@ -1067,9 +1133,20 @@ class VoiceManager(
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     // Comfortable pause timings so the user isn't cut off mid-thought
-                    val completePause = if (liveModeActive) maxOf(2200L, sttPauseMs.toLong() + 400L) else sttPauseMs.toLong()
-                    val possiblePause = (completePause - 450L).coerceAtLeast(700L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, if (liveModeActive) 2200L else 1200L)
+                    val completePause = when {
+                        liveModeActive -> maxOf(2300L, sttPauseMs.toLong() + 500L)
+                        followUpListenActive -> maxOf(2400L, sttPauseMs.toLong() + 600L)
+                        else -> maxOf(1900L, sttPauseMs.toLong())
+                    }
+                    val possiblePause = (completePause - 450L).coerceAtLeast(750L)
+                    putExtra(
+                        RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                        when {
+                            followUpListenActive -> 4500L
+                            liveModeActive -> 2400L
+                            else -> 1400L
+                        },
+                    )
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, completePause)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, possiblePause)
                     if (useOnDevice) {
@@ -1128,11 +1205,11 @@ class VoiceManager(
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
         }
-        val cleanText = text
-            .replace(MARKDOWN_STRIP_REGEX, "")
-            .replace("•", "")
-            .replace("\n", ". ")
-            .trim()
+        val cleanText = SpeechTextNormalizer.cleanForSpeech(
+            rawText = text,
+            isArabic = currentLang == "ar",
+            newlineReplacement = ". ",
+        )
         if (cleanText.isEmpty()) {
             if (!isReleased) onSpeakingFinished?.invoke()
             return
@@ -1141,6 +1218,10 @@ class VoiceManager(
         pendingUtteranceIds.clear()
         val id = "$gen:${UUID.randomUUID()}"
         pendingUtteranceIds.add(id)
+        val activeVoiceId = textToSpeech?.voice?.name ?: _uiState.value.selectedVoiceId
+        if (!activeVoiceId.isNullOrBlank()) {
+            utteranceStartTimes[id] = activeVoiceId to System.currentTimeMillis()
+        }
         _uiState.update { it.copy(isSpeaking = true) }
         val res = runCatching { tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, id) }
             .getOrElse { TextToSpeech.ERROR }
@@ -1162,11 +1243,11 @@ class VoiceManager(
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
         }
-        val cleanText = sentence
-            .replace(MARKDOWN_STRIP_REGEX, "")
-            .replace("•", "")
-            .replace("\n", " ")
-            .trim()
+        val cleanText = SpeechTextNormalizer.cleanForSpeech(
+            rawText = sentence,
+            isArabic = currentLang == "ar",
+            newlineReplacement = " ",
+        )
         if (cleanText.isEmpty()) return
         val gen = speechGeneration.get()
         val id = "$gen:${UUID.randomUUID()}"
@@ -1187,6 +1268,7 @@ class VoiceManager(
     fun stopSpeaking() {
         speechGeneration.incrementAndGet()
         pendingUtteranceIds.clear()
+        phraseCache.stop()
         stopBargeInMonitor(waitBriefly = false)
         runCatching { textToSpeech?.stop() }
         _uiState.update { it.copy(isSpeaking = false) }
@@ -1198,15 +1280,12 @@ class VoiceManager(
 
     fun release() {
         isReleased = true
+        phraseCache.release()
         stopBargeInMonitor()
         stopListening()
         stopSpeaking()
         runCatching { textToSpeech?.shutdown() }
         textToSpeech = null
         executor.shutdown()
-    }
-
-    companion object {
-        private val MARKDOWN_STRIP_REGEX = Regex("[*_`#]+")
     }
 }

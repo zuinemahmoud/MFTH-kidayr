@@ -49,12 +49,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.AiRoutingMode
 import com.example.online.OnlineAiClient
 import com.example.online.OnlineProviderConfig
 import com.example.online.ProviderType
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnlineSettingsSection(
     onlineModeEnabled: Boolean,
@@ -62,6 +64,10 @@ fun OnlineSettingsSection(
     onlineSttEnabled: Boolean,
     providers: List<OnlineProviderConfig>,
     isArabic: Boolean = false,
+    aiRoutingMode: AiRoutingMode = if (onlineModeEnabled) AiRoutingMode.API else AiRoutingMode.LOCAL,
+    cloudSendNotesContext: Boolean = true,
+    cloudSendLearnedMemory: Boolean = true,
+    cloudSendRecentHistory: Boolean = false,
     onOnlineModeChange: (Boolean) -> Unit,
     onOnlineTtsChange: (Boolean) -> Unit,
     onOnlineSttChange: (Boolean) -> Unit,
@@ -70,6 +76,10 @@ fun OnlineSettingsSection(
     onToggleProviderEnabled: (String, Boolean) -> Unit,
     onMoveProviderUp: (String) -> Unit,
     onMoveProviderDown: (String) -> Unit,
+    onAiRoutingModeChange: (AiRoutingMode) -> Unit = { mode ->
+        onOnlineModeChange(mode != AiRoutingMode.LOCAL)
+    },
+    onCloudPrivacyChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
 ) {
     var editingProvider by remember { mutableStateOf<OnlineProviderConfig?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -130,34 +140,113 @@ fun OnlineSettingsSection(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Text(
+                text = if (isArabic) "وضع التوجيه السحابي" else "Mode d’exécution IA",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        if (isArabic) "تفعيل واجهات الذكاء عبر الإنترنت" else "Activer les API en ligne",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = if (isArabic) {
-                            "انتقال تلقائي إلى المزوّد التالي ثم إلى النموذج المحلي"
-                        } else {
-                            "Fallback automatique vers l’API suivante puis le modèle local"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                AiRoutingMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = aiRoutingMode == mode,
+                        onClick = { onAiRoutingModeChange(mode) },
+                        label = { Text(if (isArabic) mode.labelAr else mode.labelFr) },
+                        modifier = Modifier.testTag("ai_routing_${mode.name.lowercase()}"),
                     )
                 }
-                Switch(
-                    checked = onlineModeEnabled,
-                    onCheckedChange = onOnlineModeChange,
-                    modifier = Modifier.testTag("online_mode_switch"),
-                )
             }
+            Text(
+                text = when (aiRoutingMode) {
+                    AiRoutingMode.LOCAL -> if (isArabic) {
+                        "وضع محلي صرف: لا يغادر أي شيء هاتفك."
+                    } else {
+                        "100 % hors ligne par défaut : rien ne sort du téléphone."
+                    }
+                    AiRoutingMode.HYBRID -> if (isArabic) {
+                        "هجين: المحلي أولاً، ثم السحابة للأسئلة المعقدة أو عند عدم توفر نموذج محلي (مع رجوع محلي تلقائي)."
+                    } else {
+                        "Hybride : local d’abord pour les commandes et échanges simples, API uniquement pour les questions complexes (avec repli local automatique)."
+                    }
+                    AiRoutingMode.API -> if (isArabic) {
+                        "سحابة API: استخدام المزوّد المتصل مع بث حي واستدعاء الأدوات، ورجوع تلقائي للمحلي عند التعذر."
+                    } else {
+                        "API Cloud : streaming compatible OpenAI + function calling, avec repli local automatique en cas d’erreur ou hors ligne."
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-            if (onlineModeEnabled) {
+            if (aiRoutingMode != AiRoutingMode.LOCAL) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text(
+                    text = if (isArabic) "ما الذي يُسمح بإرساله إلى السحابة؟" else "Données autorisées vers le cloud",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (isArabic) "الملاحظات العامة ذات الصلة" else "Fiches publiques pertinentes",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = if (isArabic) "الملاحظات الخاصة محظورة دائماً" else "Les fiches privées ne sont jamais envoyées",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = cloudSendNotesContext,
+                        onCheckedChange = {
+                            onCloudPrivacyChange(it, cloudSendLearnedMemory, cloudSendRecentHistory)
+                        },
+                        modifier = Modifier.testTag("cloud_send_notes_switch"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (isArabic) "الذاكرة المتعلّمة" else "Mémoire apprise (faits sur toi)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = cloudSendLearnedMemory,
+                        onCheckedChange = {
+                            onCloudPrivacyChange(cloudSendNotesContext, it, cloudSendRecentHistory)
+                        },
+                        modifier = Modifier.testTag("cloud_send_memory_switch"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (isArabic) "المحادثة الأخيرة" else "Historique récent de discussion",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = cloudSendRecentHistory,
+                        onCheckedChange = {
+                            onCloudPrivacyChange(cloudSendNotesContext, cloudSendLearnedMemory, it)
+                        },
+                        modifier = Modifier.testTag("cloud_send_history_switch"),
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -340,18 +429,18 @@ private fun ProviderEditorDialog(
     onSave: (OnlineProviderConfig) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var type by remember { mutableStateOf(existing?.type ?: ProviderType.GEMINI) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var type by remember { mutableStateOf(existing?.type ?: ProviderType.OPENAI_COMPATIBLE) }
+    var name by remember { mutableStateOf(existing?.name ?: "Gemini (OpenAI)") }
     var baseUrl by remember {
         mutableStateOf(
-            existing?.baseUrl ?: if (type == ProviderType.GEMINI) {
-                "https://generativelanguage.googleapis.com/v1beta"
+            existing?.baseUrl ?: if (type == ProviderType.OPENAI_COMPATIBLE) {
+                OnlineAiClient.GEMINI_OPENAI_PRESET_URL
             } else {
-                ""
+                "https://generativelanguage.googleapis.com/v1beta"
             }
         )
     }
-    var modelName by remember { mutableStateOf(existing?.modelName.orEmpty()) }
+    var modelName by remember { mutableStateOf(existing?.modelName ?: if (existing == null) "gemini-2.5-flash" else "") }
     var apiKey by remember { mutableStateOf(existing?.apiKey.orEmpty()) }
     var ttsModel by remember { mutableStateOf(existing?.ttsModelName.orEmpty()) }
     var sttModel by remember { mutableStateOf(existing?.sttModelName.orEmpty()) }
@@ -387,11 +476,12 @@ private fun ProviderEditorDialog(
                                 type = t
                                 discoveredModels = emptyList()
                                 discoveryStatus = null
-                                if (t == ProviderType.GEMINI && baseUrl.isBlank()) {
+                                if (t == ProviderType.GEMINI && (baseUrl.isBlank() || baseUrl.contains("/openai"))) {
                                     baseUrl = "https://generativelanguage.googleapis.com/v1beta"
-                                    if (name.isBlank()) name = "Gemini"
-                                } else if (t == ProviderType.OPENAI_COMPATIBLE && baseUrl.contains("generativelanguage.googleapis.com")) {
-                                    baseUrl = ""
+                                    if (name.isBlank() || name == "Gemini (OpenAI)") name = "Gemini"
+                                } else if (t == ProviderType.OPENAI_COMPATIBLE && !baseUrl.contains("/openai")) {
+                                    baseUrl = OnlineAiClient.GEMINI_OPENAI_PRESET_URL
+                                    if (name.isBlank() || name == "Gemini") name = "Gemini (OpenAI)"
                                 }
                             },
                             label = { Text(if (isArabic) t.labelAr else t.labelFr) },
@@ -405,19 +495,23 @@ private fun ProviderEditorDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val presets = listOf(
-                            Triple("Gemini", ProviderType.GEMINI, "https://generativelanguage.googleapis.com/v1beta"),
+                            Triple("Gemini (OpenAI)", ProviderType.OPENAI_COMPATIBLE, OnlineAiClient.GEMINI_OPENAI_PRESET_URL),
                             Triple("OpenAI", ProviderType.OPENAI_COMPATIBLE, "https://api.openai.com/v1"),
                             Triple("OpenRouter", ProviderType.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1"),
                             Triple("Groq", ProviderType.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1"),
+                            Triple("Gemini REST", ProviderType.GEMINI, "https://generativelanguage.googleapis.com/v1beta"),
                         )
                         presets.forEach { (presetLabel, presetType, presetUrl) ->
                             FilterChip(
-                                selected = type == presetType && baseUrl.trimEnd('/') == presetUrl,
+                                selected = type == presetType && baseUrl.trimEnd('/') == presetUrl.trimEnd('/'),
                                 onClick = {
                                     type = presetType
                                     baseUrl = presetUrl
-                                    if (name.isBlank() || presets.any { it.first == name }) {
+                                    if (name.isBlank() || presets.any { it.first == name } || name == "Gemini") {
                                         name = presetLabel
+                                    }
+                                    if (presetUrl == OnlineAiClient.GEMINI_OPENAI_PRESET_URL && modelName.isBlank()) {
+                                        modelName = "gemini-2.5-flash"
                                     }
                                     discoveredModels = emptyList()
                                     discoveryStatus = null

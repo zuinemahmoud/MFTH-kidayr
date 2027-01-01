@@ -24,12 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import com.example.data.CustomCategoryEntity
 import com.example.data.MemoNoteEntity
 import com.example.domain.ChecklistHelper
+import com.example.domain.DeviceActionHelper
 import com.example.domain.FrenchDateParser
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.PostItPalettes
@@ -226,8 +229,27 @@ fun NoteEditorSheet(
 
             if (checklistMode) {
                 val items = ChecklistHelper.parseItems(content)
+                val todayStr = ChecklistHelper.todayIso()
+                val overdueCount = items.count { ChecklistHelper.isOverdue(it, todayStr) }
+                val nextStep = ChecklistHelper.nextDatedStep(content)
+                if (nextStep != null || overdueCount > 0) {
+                    Text(
+                        text = buildString {
+                            if (overdueCount > 0) {
+                                append(if (isArabic) "$overdueCount خطوة متأخرة" else "$overdueCount étape(s) en retard")
+                            }
+                            if (nextStep != null) {
+                                if (isNotEmpty()) append(" · ")
+                                append(if (isArabic) "التالية: ${nextStep.dueDateIso}" else "Prochaine : ${nextStep.dueDateIso}")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (overdueCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items.forEach { item ->
+                        val isOverdue = ChecklistHelper.isOverdue(item, todayStr)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -253,13 +275,77 @@ fun NoteEditorSheet(
                                         tint = if (item.isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Text(
-                                    text = item.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = if (item.isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                        color = if (item.isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    item.dueDateIso?.let { iso ->
+                                        Text(
+                                            text = if (isOverdue) {
+                                                if (isArabic) "متأخرة · $iso" else "En retard · $iso"
+                                            } else {
+                                                iso
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (item.dueDateIso != null) {
+                                            content = ChecklistHelper.setItemDueDate(content, item.lineIndex, null)
+                                        } else {
+                                            val cal = Calendar.getInstance()
+                                            DatePickerDialog(
+                                                context,
+                                                { _, year, month, dayOfMonth ->
+                                                    val iso = ChecklistHelper.formatIsoDate(year, month, dayOfMonth)
+                                                    content = ChecklistHelper.setItemDueDate(content, item.lineIndex, iso)
+                                                },
+                                                cal.get(Calendar.YEAR),
+                                                cal.get(Calendar.MONTH),
+                                                cal.get(Calendar.DAY_OF_MONTH),
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("editor_step_date_${item.lineIndex}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Event,
+                                        contentDescription = if (item.dueDateIso != null) {
+                                            if (isArabic) "إزالة تاريخ الخطوة" else "Retirer la date"
+                                        } else {
+                                            if (isArabic) "تحديد تاريخ للخطوة" else "Dater cette étape"
+                                        },
+                                        tint = if (item.dueDateIso != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                if (item.dueDateIso != null) {
+                                    IconButton(
+                                        onClick = {
+                                            DeviceActionHelper.openCalendarInsert(
+                                                context = context,
+                                                title = item.text,
+                                                description = title.trim(),
+                                                beginTimeMs = item.dueDateMs,
+                                                isArabic = isArabic,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("editor_step_calendar_${item.lineIndex}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CalendarMonth,
+                                            contentDescription = if (isArabic) "إضافة إلى التقويم" else "Ajouter à l’agenda",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { content = ChecklistHelper.removeItemAt(content, item.lineIndex) },
                                 ) {

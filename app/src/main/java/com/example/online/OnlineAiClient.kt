@@ -1,5 +1,7 @@
 package com.example.online
 
+import com.example.domain.FrenchDateParser
+import com.example.domain.ValidatedLlmAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -9,9 +11,16 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class OnlineToolCall(
+    val id: String,
+    val name: String,
+    val argumentsJson: String,
+)
+
 data class OnlineChatResult(
     val text: String,
     val providerName: String,
+    val toolCalls: List<OnlineToolCall> = emptyList(),
 )
 
 data class CascadeResult(
@@ -19,12 +28,23 @@ data class CascadeResult(
     val failureLog: List<String>,
 )
 
+data class SseDeltaChunk(
+    val textDelta: String = "",
+    val toolIndex: Int? = null,
+    val toolId: String? = null,
+    val toolName: String? = null,
+    val toolArgsDelta: String? = null,
+    val isDone: Boolean = false,
+)
+
 object OnlineAiClient {
+    const val GEMINI_OPENAI_PRESET_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val MAX_AUDIO_BYTES = 15L * 1024L * 1024L
     private const val MAX_OUTPUT_TOKENS = 384
     private const val USER_AGENT = "MemoAndroidApp/1.0"
+    private val ALLOWED_CATEGORIES = setOf("Achats", "Rendez-vous", "Personnes", "Tâches", "Idées", "Divers")
 
     private fun readErrorSnippet(conn: HttpURLConnection): String {
         val raw = runCatching {
@@ -66,30 +86,228 @@ object OnlineAiClient {
         providers: List<OnlineProviderConfig>,
         systemInstruction: String,
         userPrompt: String,
+    ): CascadeResult = streamChatWithCascade(
+        providers = providers,
+        systemInstruction = systemInstruction,
+        userPrompt = userPrompt,
+        enableTools = false,
+        onToken = {},
+    )
+
+    /**
+     * Streams tokens from OpenAI-compatible endpoints (including Gemini's OpenAI endpoint)
+     * with OpenAI function calling (`tools`), or falls back seamlessly to native Gemini REST if configured.
+     */
+    suspend fun streamChatWithCascade(
+        providers: List<OnlineProviderConfig>,
+        systemInstruction: String,
+        userPrompt: String,
+        enableTools: Boolean = true,
+        onToken: suspend (String) -> Unit,
     ): CascadeResult = withContext(Dispatchers.IO) {
         val errors = mutableListOf<String>()
         val candidates = providers.filter { it.enabled && it.apiKey.isNotBlank() && it.modelName.isNotBlank() }
 
         for (provider in candidates) {
-            val result = when (provider.type) {
-                ProviderType.OPENAI_COMPATIBLE -> callOpenAiChat(provider, systemInstruction, userPrompt)
-                ProviderType.GEMINI -> callGeminiChat(provider, systemInstruction, userPrompt)
-            }
-            if (result.isSuccess) {
-                val text = result.getOrThrow().trim()
-                if (text.isNotEmpty()) {
-                    return@withContext CascadeResult(
-                        success = OnlineChatResult(text = text, providerName = provider.name),
-                        failureLog = errors,
-                    )
+            val useOpenAiClient = provider.type == ProviderType.OPENAI_COMPATIBLE ||
+                provider.baseUrl.contains("/openai", ignoreCase = true)
+            if (useOpenAiClient) {
+                val res = streamOpenAiChat(provider, systemInstruction, userPrompt, enableTools, onToken)
+                if (res.isSuccess) {
+                    val chatRes = res.getOrThrow()
+                    if (chatRes.text.isNotEmpty() || chatRes.toolCalls.isNotEmpty()) {
+                        return@withContext CascadeResult(success = chatRes, failureLog = errors)
+                    }
+                    errors.add("${provider.name} : réponse vide")
+                } else {
+                    errors.add("${provider.name} : ${res.exceptionOrNull()?.localizedMessage ?: "erreur"}")
                 }
-                errors.add("${provider.name} : réponse vide")
             } else {
-                errors.add("${provider.name} : ${result.exceptionOrNull()?.localizedMessage ?: "erreur"}")
+                val result = callGeminiChat(provider, systemInstruction, userPrompt)
+                if (result.isSuccess) {
+                    val text = result.getOrThrow().trim()
+                    if (text.isNotEmpty()) {
+                        onToken(text)
+                        return@withContext CascadeResult(
+                            success = OnlineChatResult(text = text, providerName = provider.name),
+                            failureLog = errors,
+                        )
+                    }
+                    errors.add("${provider.name} : réponse vide")
+                } else {
+                    errors.add("${provider.name} : ${result.exceptionOrNull()?.localizedMessage ?: "erreur"}")
+                }
             }
         }
         CascadeResult(success = null, failureLog = errors)
     }
+
+    fun buildOpenAiToolsSchema(): JSONArray = JSONArray()
+        .put(
+            JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "save_note")
+                        .put("description", "Enregistre une nouvelle fiche/note locale sur le téléphone.")
+                        .put(
+                            "parameters",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("title", JSONObject().put("type", "string"))
+                                        .put("content", JSONObject().put("type", "string"))
+                                        .put("category", JSONObject().put("type", "string"))
+                                )
+                                .put("required", JSONArray().put("title").put("content"))
+                        )
+                )
+        )
+        .put(
+            JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "create_reminder")
+                        .put("description", "Propose un rappel daté à confirmer par l'utilisateur.")
+                        .put(
+                            "parameters",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("title", JSONObject().put("type", "string"))
+                                        .put("content", JSONObject().put("type", "string"))
+                                        .put("when", JSONObject().put("type", "string").put("description", "Ex: demain à 10h"))
+                                        .put("category", JSONObject().put("type", "string"))
+                                )
+                                .put("required", JSONArray().put("content").put("when"))
+                        )
+                )
+        )
+        .put(
+            JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "set_timer")
+                        .put("description", "Démarre un minuteur sur l'horloge Android.")
+                        .put(
+                            "parameters",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("seconds", JSONObject().put("type", "integer"))
+                                        .put("label", JSONObject().put("type", "string"))
+                                )
+                                .put("required", JSONArray().put("seconds"))
+                        )
+                )
+        )
+        .put(
+            JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "set_alarm")
+                        .put("description", "Règle une alarme sur l'horloge Android.")
+                        .put(
+                            "parameters",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("hour", JSONObject().put("type", "integer"))
+                                        .put("minute", JSONObject().put("type", "integer"))
+                                        .put("label", JSONObject().put("type", "string"))
+                                )
+                                .put("required", JSONArray().put("hour").put("minute"))
+                        )
+                )
+        )
+
+    fun parseSseLine(line: String): SseDeltaChunk? {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("data:")) return null
+        val payload = trimmed.removePrefix("data:").trim()
+        if (payload.isEmpty()) return null
+        if (payload == "[DONE]") return SseDeltaChunk(isDone = true)
+        return runCatching {
+            val obj = JSONObject(payload)
+            val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return@runCatching null
+            val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return@runCatching null
+            val content = if (delta.has("content") && !delta.isNull("content")) {
+                delta.optString("content", "")
+            } else ""
+            val tc = delta.optJSONArray("tool_calls")?.optJSONObject(0)
+            val fn = tc?.optJSONObject("function")
+            SseDeltaChunk(
+                textDelta = content,
+                toolIndex = tc?.optInt("index", 0),
+                toolId = tc?.optString("id", "")?.takeIf { it.isNotBlank() },
+                toolName = fn?.optString("name", "")?.takeIf { it.isNotBlank() },
+                toolArgsDelta = fn?.optString("arguments", "")?.takeIf { it.isNotEmpty() },
+            )
+        }.getOrNull()
+    }
+
+    fun validateToolCall(
+        toolCall: OnlineToolCall,
+        nowMillis: Long = System.currentTimeMillis(),
+        isArabic: Boolean = false,
+    ): ValidatedLlmAction? = runCatching {
+        val obj = JSONObject(toolCall.argumentsJson.ifBlank { "{}" })
+        when (toolCall.name.trim().lowercase()) {
+            "save_note" -> {
+                val content = obj.optString("content").trim().take(2000)
+                val title = obj.optString("title").trim().take(80).ifBlank { content.take(40).trim() }
+                if (title.isBlank() || content.isBlank()) return@runCatching null
+                val rawCat = obj.optString("category").trim()
+                val category = ALLOWED_CATEGORIES.firstOrNull { it.equals(rawCat, ignoreCase = true) } ?: "Divers"
+                ValidatedLlmAction.CreateNote(title, content, category)
+            }
+            "create_reminder" -> {
+                val whenExpr = obj.optString("when").trim()
+                val content = obj.optString("content").trim().take(500)
+                if (whenExpr.isBlank() || content.isBlank()) return@runCatching null
+                val parsed = FrenchDateParser.parse(whenExpr, nowMillis) ?: return@runCatching null
+                if (parsed.epochMillis <= nowMillis) return@runCatching null
+                val title = obj.optString("title").trim().take(80).ifBlank { content.take(40).trim() }
+                val rawCat = obj.optString("category").trim()
+                val category = ALLOWED_CATEGORIES.firstOrNull { it.equals(rawCat, ignoreCase = true) } ?: "Rendez-vous"
+                val formatted = if (isArabic) {
+                    FrenchDateParser.formatArabicDateTime(parsed.epochMillis, nowMillis)
+                } else {
+                    parsed.formattedFr
+                }
+                ValidatedLlmAction.SuggestReminder(title, content, category, parsed.epochMillis, formatted)
+            }
+            "set_timer" -> {
+                val seconds = obj.optInt("seconds", -1)
+                if (seconds !in 1..86_400) return@runCatching null
+                val label = obj.optString("label").trim().take(60).ifBlank { null }
+                ValidatedLlmAction.CreateTimer(seconds, label)
+            }
+            "set_alarm" -> {
+                val hour = obj.optInt("hour", -1)
+                val minute = obj.optInt("minute", -1)
+                if (hour !in 0..23 || minute !in 0..59) return@runCatching null
+                val label = obj.optString("label").trim().take(60).ifBlank { null }
+                ValidatedLlmAction.CreateAlarm(hour, minute, label)
+            }
+            else -> null
+        }
+    }.getOrNull()
 
     /**
      * Discovers available chat/generative models from Gemini or any OpenAI-compatible /models endpoint.
@@ -204,11 +422,13 @@ object OnlineAiClient {
         return found.sorted()
     }
 
-    private fun callOpenAiChat(
+    private suspend fun streamOpenAiChat(
         provider: OnlineProviderConfig,
         systemInstruction: String,
         userPrompt: String,
-    ): Result<String> {
+        enableTools: Boolean,
+        onToken: suspend (String) -> Unit,
+    ): Result<OnlineChatResult> {
         val base = provider.baseUrl.trim().trimEnd('/')
         if (!base.startsWith("https://") && !base.startsWith("http://")) {
             return Result.failure(IllegalArgumentException("URL invalide"))
@@ -227,6 +447,11 @@ object OnlineAiClient {
                 )
                 .put("temperature", 0.4)
                 .put("max_tokens", MAX_OUTPUT_TOKENS)
+                .put("stream", true)
+            if (enableTools) {
+                body.put("tools", buildOpenAiToolsSchema())
+                body.put("tool_choice", "auto")
+            }
 
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -235,6 +460,7 @@ object OnlineAiClient {
                 doOutput = true
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "text/event-stream, application/json")
                 setRequestProperty("Authorization", "Bearer ${provider.apiKey.trim()}")
             }
             conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
@@ -244,14 +470,59 @@ object OnlineAiClient {
                 return Result.failure(IllegalStateException(formatHttpError(conn, code)))
             }
 
-            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(raw)
-            val text = json.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content", "")
-                .orEmpty()
-            Result.success(text)
+            val contentType = conn.contentType.orEmpty().lowercase()
+            if (!contentType.contains("text/event-stream")) {
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(raw)
+                val msgObj = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                val text = msgObj?.optString("content", "")?.takeUnless { it == "null" }.orEmpty().trim()
+                val calls = buildList {
+                    val arr = msgObj?.optJSONArray("tool_calls") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val tc = arr.optJSONObject(i) ?: continue
+                        val fn = tc.optJSONObject("function") ?: continue
+                        val name = fn.optString("name", "").trim()
+                        if (name.isNotEmpty()) {
+                            add(OnlineToolCall(tc.optString("id", "tc_$i"), name, fn.optString("arguments", "{}")))
+                        }
+                    }
+                }
+                if (text.isNotEmpty()) onToken(text)
+                return Result.success(OnlineChatResult(text = text, providerName = provider.name, toolCalls = calls))
+            }
+
+            val fullText = StringBuilder()
+            val toolIds = mutableMapOf<Int, String>()
+            val toolNames = mutableMapOf<Int, String>()
+            val toolArgs = mutableMapOf<Int, StringBuilder>()
+
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    val chunk = parseSseLine(line) ?: continue
+                    if (chunk.isDone) break
+                    if (chunk.textDelta.isNotEmpty()) {
+                        fullText.append(chunk.textDelta)
+                        onToken(chunk.textDelta)
+                    }
+                    val idx = chunk.toolIndex
+                    if (idx != null) {
+                        chunk.toolId?.let { toolIds[idx] = it }
+                        chunk.toolName?.let { toolNames[idx] = it }
+                        chunk.toolArgsDelta?.let { delta ->
+                            toolArgs.getOrPut(idx) { StringBuilder() }.append(delta)
+                        }
+                    }
+                }
+            }
+            val toolCalls = toolNames.entries.sortedBy { it.key }.map { (idx, name) ->
+                OnlineToolCall(
+                    id = toolIds[idx] ?: "tc_$idx",
+                    name = name,
+                    argumentsJson = toolArgs[idx]?.toString().orEmpty(),
+                )
+            }
+            Result.success(OnlineChatResult(text = fullText.toString().trim(), providerName = provider.name, toolCalls = toolCalls))
         } catch (e: Exception) {
             Result.failure(IllegalStateException(formatNetworkError(e), e))
         } finally {

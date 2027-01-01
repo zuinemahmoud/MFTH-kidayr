@@ -99,6 +99,22 @@ class LearnedMemoryStore(private val context: Context) {
         }
     }
 
+    suspend fun updateFact(id: String, newFactText: String, newCategory: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = newFactText.trim().replaceFirstChar { it.titlecase() }
+        if (clean.length < 3) return@withContext false
+        val cleanCategory = newCategory.trim().ifBlank { "Préférences" }
+        mutex.withLock {
+            val current = _facts.value
+            val idx = current.indexOfFirst { it.id == id }
+            if (idx < 0) return@withContext false
+            val updated = current.toMutableList()
+            updated[idx] = updated[idx].copy(fact = clean, category = cleanCategory)
+            _facts.value = updated
+            saveToDisk(updated)
+            true
+        }
+    }
+
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         mutex.withLock {
             _facts.value = emptyList()
